@@ -162,6 +162,17 @@ func TestProfiler_NoAddressesDeniesAll(t *testing.T) {
 	}
 }
 
+func TestProfiler_EmptyAddressDeniesAll(t *testing.T) {
+	// regression: an empty address, as strings.Split of an empty setting gives, served cmdline to every source
+	for _, path := range []string{"/pprof/cmdline", "/vars"} {
+		req := httptest.NewRequest(http.MethodGet, path, http.NoBody)
+		req.RemoteAddr = "8.8.8.8:1234"
+		rr := httptest.NewRecorder()
+		Profiler(strings.Split("", ",")...).ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusForbidden, rr.Code, path)
+	}
+}
+
 func TestProfiler_NoAddressesInvalidRemote(t *testing.T) {
 	req := httptest.NewRequest("GET", "/vars", http.NoBody)
 	req.RemoteAddr = "bad"
