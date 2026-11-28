@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -120,6 +121,8 @@ func TestMatchSourceIPRules(t *testing.T) {
 		{name: "ipv6 cidr", rules: []string{"2001:db8::/32"}, source: "2001:db8::10", matched: true},
 		{name: "ipv6 cidr rejects mismatch", rules: []string{"2001:db9::/32"}, source: "2001:db8::10", matched: false},
 		{name: "later rule matches", rules: []string{"1.2.3.4", "5.6."}, source: "5.6.7.8", matched: true},
+		{name: "empty rule matches nothing", rules: []string{""}, source: "1.2.3.4", matched: false},
+		{name: "rule after empty one matches", rules: []string{"", "1.2.3.4"}, source: "1.2.3.4", matched: true},
 	}
 
 	for _, tt := range tests {
@@ -218,6 +221,17 @@ func TestOnlyFromContentType(t *testing.T) {
 		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 		assert.Equal(t, "application/json; charset=utf-8", resp.Header.Get("Content-Type"))
 	})
+}
+
+func TestOnlyFrom_EmptyRuleDeniesAll(t *testing.T) {
+	// regression: an empty rule, as strings.Split of an empty setting gives, matched every source
+	req := httptest.NewRequest(http.MethodGet, "/blah", http.NoBody)
+	req.RemoteAddr = "8.8.8.8:1234"
+	rr := httptest.NewRecorder()
+	OnlyFrom(strings.Split("", ",")...)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})).ServeHTTP(rr, req)
+	assert.Equal(t, http.StatusForbidden, rr.Code)
 }
 
 func TestOnlyFrom_EmptyList(t *testing.T) {

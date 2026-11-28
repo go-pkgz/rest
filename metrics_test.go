@@ -50,6 +50,17 @@ func TestMetrics_EmptyList(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 }
 
+func TestMetrics_EmptyAddressDeniesAll(t *testing.T) {
+	// regression: an empty address, as strings.Split of an empty setting gives, admitted every source
+	req := httptest.NewRequest(http.MethodGet, "/metrics", http.NoBody)
+	req.RemoteAddr = "8.8.8.8:1234"
+	rr := httptest.NewRecorder()
+	Metrics(strings.Split("", ",")...)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTeapot)
+	})).ServeHTTP(rr, req)
+	assert.Equal(t, http.StatusForbidden, rr.Code)
+}
+
 func TestMetricsAllowAll(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, err := w.Write([]byte("blah blah"))
