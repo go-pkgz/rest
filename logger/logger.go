@@ -230,7 +230,8 @@ var reMultWhtsp = regexp.MustCompile(`[\s\p{Zs}]{2,}`)
 
 // lineBreaks maps every character that can start a new line to a space, so a body
 // can't forge extra log records. reMultWhtsp only collapses runs of two or more, so
-// a lone CR or a Unicode line separator would otherwise slip through.
+// a lone CR or a Unicode line separator would otherwise slip through. errLineBreaks in
+// httperrors.go is a copy of this set; keep the two in step.
 var lineBreaks = strings.NewReplacer(
 	"\n", " ", // LF
 	"\r", " ", // CR
