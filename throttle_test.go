@@ -16,11 +16,15 @@ func TestThrottle(t *testing.T) {
 
 	thrMw := Throttle(10)
 	var calls atomic.Int32
-	ts := httptest.NewServer(thrMw(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+	h := thrMw(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		time.Sleep(200 * time.Millisecond)
-	})))
-	defer ts.Close()
+	}))
+	get := func() int {
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+		return rr.Code
+	}
 
 	var okStatus, badStatus int32
 	var wg sync.WaitGroup
@@ -29,28 +33,21 @@ func TestThrottle(t *testing.T) {
 	for range 100 {
 		go func() {
 			defer wg.Done()
-			resp, err := http.Get(ts.URL)
-			require.NoError(t, err)
-			defer resp.Body.Close()
-			switch resp.StatusCode {
+			switch code := get(); code {
 			case 200:
 				atomic.AddInt32(&okStatus, 1)
 			case 503:
 				atomic.AddInt32(&badStatus, 1)
 			default:
-				t.Errorf("unexpected status %d", resp.StatusCode)
+				t.Errorf("unexpected status %d", code)
 			}
 		}()
 	}
 	wg.Wait()
 
 	// two more calls, should pass
-	resp, err := http.Get(ts.URL)
-	require.NoError(t, err)
-	_ = resp.Body.Close()
-	resp, err = http.Get(ts.URL)
-	require.NoError(t, err)
-	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, get())
+	assert.Equal(t, http.StatusOK, get())
 
 	assert.Equal(t, int32(12), calls.Load())
 	assert.Equal(t, int32(10), atomic.LoadInt32(&okStatus))
@@ -61,11 +58,15 @@ func TestThrottleDisabled(t *testing.T) {
 
 	thrMw := Throttle(0)
 	var calls atomic.Int32
-	ts := httptest.NewServer(thrMw(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+	h := thrMw(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		time.Sleep(200 * time.Millisecond)
-	})))
-	defer ts.Close()
+	}))
+	get := func() int {
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+		return rr.Code
+	}
 
 	var okStatus, badStatus int32
 	var wg sync.WaitGroup
@@ -74,28 +75,21 @@ func TestThrottleDisabled(t *testing.T) {
 	for range 100 {
 		go func() {
 			defer wg.Done()
-			resp, err := http.Get(ts.URL)
-			require.NoError(t, err)
-			defer resp.Body.Close()
-			switch resp.StatusCode {
+			switch code := get(); code {
 			case 200:
 				atomic.AddInt32(&okStatus, 1)
 			case 503:
 				atomic.AddInt32(&badStatus, 1)
 			default:
-				t.Errorf("unexpected status %d", resp.StatusCode)
+				t.Errorf("unexpected status %d", code)
 			}
 		}()
 	}
 	wg.Wait()
 
 	// two more calls, should pass
-	resp, err := http.Get(ts.URL)
-	require.NoError(t, err)
-	_ = resp.Body.Close()
-	resp, err = http.Get(ts.URL)
-	require.NoError(t, err)
-	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, get())
+	assert.Equal(t, http.StatusOK, get())
 
 	assert.Equal(t, int32(102), calls.Load())
 	assert.Equal(t, int32(100), atomic.LoadInt32(&okStatus))
