@@ -124,11 +124,30 @@ func TestShortCallerPath(t *testing.T) {
 }
 
 func TestErrorDetailsMsgSingleLine(t *testing.T) {
-	req, err := http.NewRequest("GET", "https://example.com/login?user=x%0A2026/11/27%2012:00:00%20[INFO]%20FORGED%0D%0B%0C%C2%85%E2%80%A8%E2%80%A9end",
-		http.NoBody)
-	require.NoError(t, err)
-	req.RemoteAddr = "1.2.3.4:1234"
-	msg := errDetailsMsg(req, 401, errors.New("bad\nuser"), "can't\rlogin")
-	assert.NotRegexp(t, "[\n\r\v\f\u0085\u2028\u2029]", msg, "the record is one line")
-	assert.Contains(t, msg, "can't login - bad user - 401 - 1.2.3.4 - https://example.com/login?user=x 2026/11/27 12:00:00 [INFO] FORGED      end")
+	tests := []struct {
+		name string
+		esc  string // the line-break char escaped in the query
+		raw  string // the same char in the error and the message
+	}{
+		{"line feed", "%0A", "\n"},
+		{"carriage return", "%0D", "\r"},
+		{"vertical tab", "%0B", "\v"},
+		{"form feed", "%0C", "\f"},
+		{"next line", "%C2%85", "\u0085"},
+		{"line separator", "%E2%80%A8", "\u2028"},
+		{"paragraph separator", "%E2%80%A9", "\u2029"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequest("GET", "https://example.com/login?user=x"+tt.esc+"[ERROR]%20forged", http.NoBody)
+			require.NoError(t, err)
+			req.RemoteAddr = "1.2.3.4:1234"
+			var msg string
+			func() { msg = errDetailsMsg(req, 401, errors.New("bad"+tt.raw+"user"), "can't"+tt.raw+"login") }()
+			assert.NotContains(t, msg, tt.raw, "the record is one line")
+			assert.Contains(t, msg, "can't login - bad user - 401 - 1.2.3.4 - https://example.com/login?user=x [ERROR] forged",
+				"collapsed inline, not dropped")
+		})
+	}
 }

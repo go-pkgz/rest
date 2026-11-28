@@ -73,7 +73,6 @@ func shortCallerPath(file string) string {
 	return strings.Join(elems[max(0, len(elems)-3):], "/")
 }
 
-// errLineBreaks maps every character that can start a new line to a space, the same set the request logger
-// collapses. The request URL is logged unescaped, so an encoded line break in it, or one in the error or the
-// message, would otherwise start a log record written by whoever sent the request.
+// errLineBreaks maps every character that can start a new line to a space. It is the request logger's set, so a
+// decoded URL stays in one record.
 var errLineBreaks = strings.NewReplacer("\n", " ", "\r", " ", "\v", " ", "\f", " ", "\u0085", " ", "\u2028", " ", "\u2029", " ")
