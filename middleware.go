@@ -2,6 +2,7 @@ package rest
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"os"
 	"runtime/debug"
@@ -175,6 +176,32 @@ func RealIP(h http.Handler) http.Handler {
 	}
 
 	return http.HandlerFunc(fn)
+}
+
+// ipForwardingHeaders are the request headers realip.Get reads the client IP from
+var ipForwardingHeaders = []string{"X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP"}
+
+// RealIPWithTrustedProxies is a middleware that sets a http.Request's RemoteAddr to the client IP, which it
+// takes from the forwarding headers only when the direct peer is one of the trusted proxies, see
+// realip.GetTrusted. Any other peer is known by its own address, without the port. A RemoteAddr that holds
+// no IP is left as it is. With no trusted proxies every request keeps its peer's address.
+//
+// The forwarding headers, X-Real-IP, X-Forwarded-For and CF-Connecting-IP, are removed from every request,
+// so realip.Get, the request logger and OnlyFrom further down the chain see the same address, and a header
+// a client sent cannot change it there. Build the list with realip.ParseTrustedProxies.
+func RealIPWithTrustedProxies(trustedProxies []*net.IPNet) func(http.Handler) http.Handler {
+	return func(h http.Handler) http.Handler {
+		fn := func(w http.ResponseWriter, r *http.Request) {
+			if rip, err := realip.GetTrusted(r, trustedProxies); err == nil {
+				r.RemoteAddr = rip
+			}
+			for _, name := range ipForwardingHeaders {
+				r.Header.Del(name)
+			}
+			h.ServeHTTP(w, r)
+		}
+		return http.HandlerFunc(fn)
+	}
 }
 
 // Reject is a middleware that conditionally rejects requests with a given status code and message.
