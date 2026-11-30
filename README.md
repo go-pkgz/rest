@@ -290,28 +290,21 @@ The headers are read from any peer, nothing checks that the request came through
 
 ### RealIPWithTrustedProxies middleware
 
-`RealIPWithTrustedProxies(trustedProxies)` sets `RemoteAddr` to the client's address, as `RealIP` does, but reads the forwarding headers only when the direct peer is one of the trusted proxies. Any other peer is known by its own address, without the port, whatever headers it sent. Build the list with `realip.ParseTrustedProxies`, which takes CIDRs such as `172.16.0.0/12` and bare IPs and returns an error for a malformed entry; `realip.TrustsAnyPeer` reports a catch-all such as `0.0.0.0/0`, which trusts every client again.
+`RealIPWithTrustedProxies(trustedProxies)` sets `RemoteAddr` to the client's address, as `RealIP` does, but reads the forwarding headers only when the direct peer is one of the trusted proxies. Any other peer is known by its own address, without the port, whatever headers it sent. Build the list with `realip.ParseTrustedProxies`, which takes CIDRs and bare IPs and returns an error for a malformed entry; `realip.TrustsAnyPeer` reports a catch-all such as `0.0.0.0/0`, which trusts every client again. Keep only proxies in the list: any host in a trusted range can set the client address, so name the proxy itself, not the whole Docker address pool. A compose network includes its gateway, which can be the proxy's own peer, see below.
 
 ```go
-trusted, err := realip.ParseTrustedProxies([]string{"172.16.0.0/12", "10.0.0.5"})
+trusted, err := realip.ParseTrustedProxies([]string{"172.18.0.5", "10.0.0.5"})
 if err != nil {
 	return err
 }
-router.Use(rest.RealIPWithTrustedProxies(trusted))
+router.Use(rest.RealIPWithTrustedProxies(trusted)) // ahead of the request logger
 ```
 
-From a trusted peer the address is taken in this order:
+From a trusted peer the address comes from `X-Forwarded-For`, all its header lines as one list, read right to left: entries inside the trusted ranges are skipped and the first other entry is the client. If every entry is trusted, the leftmost one is. An empty or malformed entry stops the walk at the peer's address, and without the header the peer's own address is used. This is safe behind a proxy that appends its peer to `X-Forwarded-For`, as nginx with `$proxy_add_x_forwarded_for` and `httputil.NewSingleHostReverseProxy` do, as long as that peer is outside the trusted ranges; an `httputil.ReverseProxy` with a `Rewrite` function has to call `SetXForwarded`. When the proxy's peer is inside them, such as the gateway of a Docker network the proxy runs in, the walk passes that address and takes whatever the client put in front of it: trust only the proxy's own address, or use `PreferXRealIP` below. A CDN in front of the proxy goes into the trusted list, and has to append the visitor's address to `X-Forwarded-For`: a CDN that names the visitor only in a header of its own leaves nothing but its edge addresses to walk. `CF-Connecting-IP` is never read, since a proxy can pass it on from any client.
 
-1. `X-Real-IP`, as sent, when it is an IP address. Private addresses and those inside the trusted ranges are accepted too: the proxy sets this header to the address it accepted the connection from.
-2. `X-Forwarded-For`, all its header lines as one list, read right to left: entries inside the trusted ranges are skipped and the first other entry is the client. If every entry is trusted, the leftmost one is. An empty or malformed entry stops the walk at the peer's address.
-3. The peer's own address.
+`realip.PreferXRealIP()`, passed as `rest.RealIPWithTrustedProxies(trusted, realip.PreferXRealIP())`, takes `X-Real-IP` from a trusted peer first, as sent, when the request carries exactly one such header and it is an IP address, private and trusted addresses included. It is for a proxy whose own peer address falls inside the trusted ranges, such as the gateway of a Docker network: there `X-Forwarded-For` alone walks past that address to whatever the client put in front of it. Use it only when every trusted proxy sets `X-Real-IP` itself and replaces the client's, as nginx does with `proxy_set_header X-Real-IP $remote_addr`. A proxy that passes the client's `X-Real-IP` on, as `httputil.ReverseProxy` does, lets any client choose its address, loopback included, and so pass `OnlyFrom` and `Profiler` rules.
 
-`CF-Connecting-IP` is never read, since a proxy passes it on from any client. The proxy must not pass on a client's `X-Real-IP`, and one of two setups gives the visitor's address:
-
-- the proxy sets `X-Real-IP` to the visitor's address. Behind a CDN that means the address the proxy has already taken from the CDN's header, for example with nginx's `real_ip` module; set to the connecting address, `X-Real-IP` names the CDN's edge for every visitor.
-- the proxy leaves `X-Real-IP` unset and appends its peer to `X-Forwarded-For`, and a CDN in front of it, which appends the visitor's address to `X-Forwarded-For`, goes into the trusted list, so the walk passes over the CDN's entries to the visitor. A CDN that names the visitor only in a header of its own leaves nothing but its edge addresses to walk.
-
-The middleware removes `X-Real-IP`, `X-Forwarded-For` and `CF-Connecting-IP` from every request, so `realip.Get`, the request logger and `OnlyFrom` further down the chain see the address it chose, and a client's header cannot change it there. With no trusted proxies every request keeps its peer's address. `realip.GetTrusted(r, trustedProxies)` gives the same address without changing the request.
+The middleware removes `X-Real-IP`, `X-Forwarded-For` and `CF-Connecting-IP` from every request, so `realip.Get`, the request logger and `OnlyFrom` further down the chain see the address it chose, and a client's header cannot change it there. Mount it ahead of (outside) the request logger: the headers go from the map that request copies above it share, while `RemoteAddr` changes only on the request it is given, so a logger above it logs the proxy's address when a middleware in between copies the request, as `Trace` does. With no trusted proxies every request keeps its peer's address. `realip.GetTrusted(r, trustedProxies)` gives the same address without changing the request.
 
 ### Timeout middleware
 

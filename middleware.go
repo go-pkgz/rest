@@ -182,17 +182,21 @@ func RealIP(h http.Handler) http.Handler {
 var ipForwardingHeaders = []string{"X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP"}
 
 // RealIPWithTrustedProxies is a middleware that sets a http.Request's RemoteAddr to the client IP, which it
-// takes from the forwarding headers only when the direct peer is one of the trusted proxies, see
-// realip.GetTrusted. Any other peer is known by its own address, without the port. A RemoteAddr that holds
-// no IP is left as it is. With no trusted proxies every request keeps its peer's address.
+// takes from X-Forwarded-For only when the direct peer is one of the trusted proxies, see realip.GetTrusted;
+// realip.PreferXRealIP makes it read X-Real-IP first. Any other peer is known by its own address, without the
+// port. A RemoteAddr that holds no IP is left as it is. With no trusted proxies every request keeps its peer's
+// address. Build the list with realip.ParseTrustedProxies, and keep only proxies in it: any host in a trusted
+// range can set the client address.
 //
 // The forwarding headers, X-Real-IP, X-Forwarded-For and CF-Connecting-IP, are removed from every request,
 // so realip.Get, the request logger and OnlyFrom further down the chain see the same address, and a header
-// a client sent cannot change it there. Build the list with realip.ParseTrustedProxies.
-func RealIPWithTrustedProxies(trustedProxies []*net.IPNet) func(http.Handler) http.Handler {
+// a client sent cannot change it there. Mount it ahead of (outside) the request logger: the headers go from
+// the map that request copies above it share, while RemoteAddr changes only on the request it is given, so a
+// logger above it logs the proxy's address when a middleware in between copies the request, as Trace does.
+func RealIPWithTrustedProxies(trustedProxies []*net.IPNet, opts ...realip.TrustedOption) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
-			if rip, err := realip.GetTrusted(r, trustedProxies); err == nil {
+			if rip, err := realip.GetTrusted(r, trustedProxies, opts...); err == nil {
 				r.RemoteAddr = rip
 			}
 			for _, name := range ipForwardingHeaders {
