@@ -33,9 +33,12 @@ func PreferXRealIP() TrustedOption {
 // From a trusted peer, X-Forwarded-For is read right to left, all its header lines as one list: each entry
 // that is a trusted proxy is skipped and the first other entry is the client. If every entry is trusted,
 // the leftmost one is. An empty or malformed entry ends the walk at the peer, so a client cannot lead it
-// past such an entry to a forged one. Without the header the peer's own address is used. A proxy whose own
-// peer is inside the trusted ranges, such as the gateway of its Docker network, makes the walk pass that
-// address to whatever the client put in front: trust only the proxy's address, or use PreferXRealIP.
+// past such an entry to a forged one. Without the header the peer's own address is used, so a trusted proxy
+// has to append to X-Forwarded-For, or the caller has to use PreferXRealIP: behind a proxy that sends no
+// X-Forwarded-For every request gets the proxy's address, and an OnlyFrom or Profiler rule naming it, such
+// as 127.0.0.1, admits every client. A proxy whose own peer is inside the trusted ranges, such as the gateway
+// of its Docker network, makes the walk pass that address to whatever the client put in front: trust only
+// the proxy's address, or use PreferXRealIP.
 // X-Real-IP is read only with PreferXRealIP, and CF-Connecting-IP is never read: a proxy can pass either on
 // from any client.
 //
