@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -16,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/go-pkgz/rest/logger"
 	"github.com/go-pkgz/rest/realip"
 )
 
@@ -268,6 +272,116 @@ func TestRealIP(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// RealIPWithTrustedProxies has to leave nothing below it that resolves another address: realip.Get, the
+// request logger and OnlyFrom read the forwarding headers again, so the headers are removed on every path
+func TestRealIPWithTrustedProxies(t *testing.T) {
+	trusted, err := realip.ParseTrustedProxies([]string{"172.16.0.0/12", "2001:db8::/32"})
+	require.NoError(t, err)
+
+	tests := []struct {
+		name, peer, xRealIP, xff, cfIP string
+		trusted                        []*net.IPNet
+		prefer                         bool // with realip.PreferXRealIP
+		want                           string
+	}{
+		{name: "trusted peer, the client's X-Real-IP passed on, the proxy's X-Forwarded-For entry",
+			peer: "172.18.0.18:5555", xRealIP: "127.0.0.1", xff: "203.0.113.7", trusted: trusted, want: "203.0.113.7"},
+		{name: "trusted peer, forged entry ahead of the proxy's in X-Forwarded-For", peer: "172.18.0.18:5555",
+			xff: "8.8.8.8, 203.0.113.7", trusted: trusted, want: "203.0.113.7"},
+		{name: "trusted peer, CF-Connecting-IP alone", peer: "172.18.0.18:5555", cfIP: "9.9.9.9", trusted: trusted,
+			want: "172.18.0.18"},
+		{name: "trusted v6 peer", peer: "[2001:db8::5]:5555", xff: "8.8.8.8", trusted: trusted, want: "8.8.8.8"},
+		{name: "untrusted peer sending all three headers", peer: "203.0.113.9:1234", xRealIP: "8.8.8.8", xff: "8.8.8.8",
+			cfIP: "9.9.9.9", trusted: trusted, want: "203.0.113.9"},
+		{name: "no trusted proxies", peer: "172.18.0.18:5555", xRealIP: "8.8.8.8", xff: "8.8.8.8", want: "172.18.0.18"},
+		{name: "PreferXRealIP, trusted peer, X-Real-IP", peer: "172.18.0.18:5555", xRealIP: "203.0.113.7", trusted: trusted,
+			prefer: true, want: "203.0.113.7"},
+		{name: "PreferXRealIP, X-Real-IP inside the trusted range, forged X-Forwarded-For and CF-Connecting-IP",
+			peer: "172.18.0.18:5555", xRealIP: "172.18.0.1", xff: "8.8.8.8, 172.18.0.1", cfIP: "9.9.9.9", trusted: trusted,
+			prefer: true, want: "172.18.0.1"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var addr, downstream string
+			var left http.Header
+			handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				addr, left = r.RemoteAddr, r.Header.Clone()
+				var getErr error
+				downstream, getErr = realip.Get(r)
+				require.NoError(t, getErr)
+			})
+			logged := &bufLog{}
+			reqLog := logger.New(logger.Log(logged))
+
+			req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+			req.RemoteAddr = tt.peer
+			for name, value := range map[string]string{"X-Real-IP": tt.xRealIP, "X-Forwarded-For": tt.xff,
+				"CF-Connecting-IP": tt.cfIP} {
+				if value != "" {
+					req.Header.Set(name, value)
+				}
+			}
+			var opts []realip.TrustedOption
+			if tt.prefer {
+				opts = append(opts, realip.PreferXRealIP())
+			}
+			RealIPWithTrustedProxies(tt.trusted, opts...)(reqLog.Handler(handler)).ServeHTTP(httptest.NewRecorder(), req)
+
+			assert.Equal(t, tt.want, addr, "RemoteAddr the handler sees")
+			assert.Equal(t, tt.want, downstream, "address realip.Get resolves below the middleware")
+			assert.Contains(t, logged.buf.String(), " - "+tt.want+" - ", "address the request logger writes")
+			for _, name := range []string{"X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP"} {
+				assert.Empty(t, left.Values(name), "%s is not passed on", name)
+			}
+		})
+	}
+
+	// httputil.ReverseProxy appends its peer to X-Forwarded-For and passes the client's X-Real-IP on
+	t.Run("behind httputil.ReverseProxy a client's X-Real-IP is not read", func(t *testing.T) {
+		loopback, err := realip.ParseTrustedProxies([]string{"127.0.0.1", "::1"})
+		require.NoError(t, err)
+		for _, prefer := range []bool{false, true} {
+			var opts []realip.TrustedOption
+			if prefer {
+				opts = append(opts, realip.PreferXRealIP())
+			}
+			var addr string
+			backend := httptest.NewServer(RealIPWithTrustedProxies(loopback, opts...)(
+				http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { addr = r.RemoteAddr })))
+			target, err := url.Parse(backend.URL)
+			require.NoError(t, err)
+			front := httptest.NewServer(httputil.NewSingleHostReverseProxy(target))
+
+			req, err := http.NewRequest(http.MethodGet, front.URL, http.NoBody)
+			require.NoError(t, err)
+			req.Header.Set("X-Real-IP", "8.8.8.8")
+			resp, err := front.Client().Do(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			front.Close()
+			backend.Close()
+			if prefer {
+				assert.Equal(t, "8.8.8.8", addr, "with PreferXRealIP such a proxy lets the client choose")
+				continue
+			}
+			assert.Equal(t, "127.0.0.1", addr, "the address the proxy appended, not the client's header")
+		}
+	})
+
+	t.Run("RemoteAddr without an IP is left as it is, headers removed", func(t *testing.T) {
+		var addr string
+		var left http.Header
+		handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { addr, left = r.RemoteAddr, r.Header.Clone() })
+		req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+		req.RemoteAddr = "garbage"
+		req.Header.Set("X-Real-IP", "8.8.8.8")
+		RealIPWithTrustedProxies(trusted)(handler).ServeHTTP(httptest.NewRecorder(), req)
+		assert.Equal(t, "garbage", addr)
+		assert.Empty(t, left.Values("X-Real-IP"))
+	})
+}
+
 func TestHealthPassed(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, err := w.Write([]byte("blah blah"))
@@ -415,3 +529,8 @@ func TestHeadersValueWithColon(t *testing.T) {
 	assert.Equal(t, "http://10.0.0.1:8080", req.Header.Get("X-Upstream"))
 	assert.Equal(t, []string{""}, req.Header.Values("X-Empty"))
 }
+
+// bufLog is a logger.Backend that keeps what is logged
+type bufLog struct{ buf bytes.Buffer }
+
+func (b *bufLog) Logf(format string, args ...any) { fmt.Fprintf(&b.buf, format, args...) }
