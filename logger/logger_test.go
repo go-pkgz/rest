@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -481,6 +482,7 @@ func TestPeek(t *testing.T) {
 		{"123456", 5, "12345", true},
 		{"123456", 6, "123456", false},
 		{"123456", 7, "123456", false},
+		{"123456", math.MaxInt64, "123456", false},
 	}
 
 	for _, c := range cases {
@@ -499,6 +501,95 @@ func TestPeek(t *testing.T) {
 
 	_, _, _, err := peek(errReader{}, 1024)
 	assert.Error(t, err)
+}
+
+func TestLoggerBodyReadError(t *testing.T) {
+	errRead := errors.New("read failed")
+	tbl := []struct {
+		name    string
+		maxBody int
+		body    func(w http.ResponseWriter, r *http.Request) io.ReadCloser
+		wantErr func(t *testing.T, err error)
+	}{
+		{"prefix and error from one read", 1024, func(_ http.ResponseWriter, _ *http.Request) io.ReadCloser {
+			return io.NopCloser(&prefixErrReader{data: "12345", err: errRead})
+		}, func(t *testing.T, err error) { assert.ErrorIs(t, err, errRead) }},
+		{"error with the byte past the logged size", 4, func(_ http.ResponseWriter, _ *http.Request) io.ReadCloser {
+			return io.NopCloser(&prefixErrReader{data: "12345", err: errRead})
+		}, func(t *testing.T, err error) { assert.ErrorIs(t, err, errRead) }},
+		{"body over the size limit", 1024, func(w http.ResponseWriter, r *http.Request) io.ReadCloser {
+			return http.MaxBytesReader(w, r.Body, 5)
+		}, func(t *testing.T, err error) {
+			var maxErr *http.MaxBytesError
+			assert.ErrorAs(t, err, &maxErr)
+		}},
+	}
+
+	for _, tt := range tbl {
+		for _, withBody := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, body logged %v", tt.name, withBody), func(t *testing.T) {
+				var got string
+				var gotErr error
+				handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+					b, err := io.ReadAll(r.Body)
+					got, gotErr = string(b), err
+				})
+				opts := []Option{Log(&mockLgr{}), MaxBodySize(tt.maxBody)}
+				if withBody {
+					opts = append(opts, WithBody)
+				}
+				logged := New(opts...).Handler(handler)
+				wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					r.Body = tt.body(w, r)
+					logged.ServeHTTP(w, r)
+				})
+
+				req := httptest.NewRequest("POST", "/blah", strings.NewReader("1234567890"))
+				wrapped.ServeHTTP(httptest.NewRecorder(), req)
+				assert.Equal(t, "12345", got)
+				tt.wantErr(t, gotErr)
+			})
+		}
+	}
+}
+
+func TestLoggerKeepsBodyCloser(t *testing.T) {
+	body := &closeRecorder{Reader: strings.NewReader("body")}
+	handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		require.NoError(t, r.Body.Close())
+	})
+	req := httptest.NewRequest("POST", "/blah", http.NoBody)
+	req.Body = body
+	New(Log(&mockLgr{}), WithBody).Handler(handler).ServeHTTP(httptest.NewRecorder(), req)
+	assert.True(t, body.closed)
+}
+
+// prefixErrReader returns its data and err from the first read, then io.EOF
+type prefixErrReader struct {
+	data string
+	err  error
+	done bool
+}
+
+func (r *prefixErrReader) Read(p []byte) (int, error) {
+	if r.done {
+		return 0, io.EOF
+	}
+	r.done = true
+	return copy(p, r.data), r.err
+}
+
+// closeRecorder records whether it was closed
+type closeRecorder struct {
+	io.Reader
+	closed bool
+}
+
+func (c *closeRecorder) Close() error {
+	c.closed = true
+	return nil
 }
 
 type errReader struct{}
