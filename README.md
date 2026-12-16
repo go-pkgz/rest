@@ -636,6 +636,8 @@ mux.Handle("/debug/", http.StripPrefix("/debug", rest.Profiler("127.0.0.1")))
 
 The handler expects paths starting at `/pprof/` and `/vars`, so mount it with the prefix stripped. The index is then at `/debug/pprof/`, with the trailing slash: a request for `/debug/pprof` is redirected to `/pprof/`, outside the mount.
 
+Importing `rest` registers the standard `/debug/pprof/*` and `/debug/vars` handlers on `http.DefaultServeMux`, through its `net/http/pprof` and `expvar` imports, even if you never call `Profiler`. On that mux they take precedence over a `/debug/` mount and bypass the Profiler's ip check, so serve a mux of your own as the server's `Handler`, as above: a server with a nil `Handler` serves `http.DefaultServeMux`.
+
 It exposes a bunch of `/pprof/*` endpoints as well as `/vars`. Builtin support for `onlyIps` allows restricting access, which is important if it runs on a publicly exposed port. However, counting on IP check only is not that reliable way to limit request and for production use it would be better to add some sort of auth (for example provided `BasicAuth` middleware) or run with a separate http server, exposed to internal ip/port only.
 Called without any address, `rest.Profiler()` rejects every request, as `rest.Metrics()` does: `/pprof/cmdline` and `/vars` publish the command line, which usually carries the flag values the process was started with.
 To serve it to every source on purpose, use `rest.ProfilerAllowAll()`: it skips the ip check, so it also serves a Unix socket client, whose address is not an IP. Only do this where something else already keeps the endpoint private.
