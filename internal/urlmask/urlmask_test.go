@@ -40,6 +40,26 @@ func TestString(t *testing.T) {
 	}
 }
 
+func TestText(t *testing.T) {
+	tbl := []struct {
+		name, in, want string
+	}{
+		{"empty", "", ""},
+		{"no query", "https://example.com/a%20b#top", "https://example.com/a%20b#top"},
+		{"nothing to hide", "https://example.com/?b=1&a=2#top", "https://example.com/?b=1&a=2#top"},
+		{"in the query", "https://example.com/?token=abc123&a=1#top", "https://example.com/?a=1&token=********#top"},
+		{"in the fragment", "https://example.com/?b=1&a=2#/page?token=abc123", "https://example.com/?b=1&a=2#/page?token=********"},
+		{"in both", "https://example.com/?token=abc123#/page?secret=def456", "https://example.com/?token=********#/page?secret=********"},
+		{"second question mark", "https://example.com/?a=1?&token=abc123", "https://example.com/?a=1%3F&token=********"},
+		{"not a valid url", "https://exa mple.com:port/%zz?token=abc123", "https://exa mple.com:port/%zz?token=********"},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, Text(tt.in))
+		})
+	}
+}
+
 func TestSanitizeQuery(t *testing.T) {
 	tbl := []struct {
 		in  string
