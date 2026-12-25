@@ -28,6 +28,8 @@ Three public packages and two internal:
 
 Every middleware is a `func(http.Handler) http.Handler` (or a `func(...) func(http.Handler) http.Handler` when it takes config). This is the chi/stdlib-compatible shape — match it for any new middleware. Some middlewares short-circuit the chain (`Ping`, `Health`, metrics) by writing a response and returning without calling the next handler.
 
+A middleware that passes its own `http.ResponseWriter` to the handler (`logger`, `Gzip`, `Recoverer`) offers `Flusher` and `Hijacker` only when the writer beneath has them, has `Unwrap` for `http.ResponseController`, and returns flush errors through `FlushError`. `Timeout` buffers the response and offers none of these. A middleware that panics with `http.ErrAbortHandler` in place of returning calls `r.MultipartForm.RemoveAll()` first, as over HTTP/1 `net/http` does it only for a handler that returns.
+
 Configurable middlewares use the **functional-options pattern**, not option structs:
 - `CORS(CorsAllowedOrigins(...), CorsAllowCredentials(true), ...)` — options named `CorsXxx`.
 - `Secure(SecFrameOptions(...), SecHSTS(...), ...)` — options named `SecXxx`, plus `SecAllHeaders()` convenience.
