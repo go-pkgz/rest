@@ -84,11 +84,9 @@ func (b *Benchmarks) update(reqDuration time.Duration) {
 	defer b.lock.Unlock()
 
 	// keep maxTimeRange in the list, drop the rest
-	for e := b.data.Front(); e != nil; e = e.Next() {
-		if b.data.Front().Value.(benchData).ts.After(b.nowFn().Add(-b.maxTimeRange)) {
-			break
-		}
-		b.data.Remove(b.data.Front())
+	oldest := b.nowFn().Add(-b.maxTimeRange)
+	for e := b.data.Front(); e != nil && !e.Value.(benchData).ts.After(oldest); e = b.data.Front() {
+		b.data.Remove(e)
 	}
 
 	last := b.data.Back()
