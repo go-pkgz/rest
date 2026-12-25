@@ -156,6 +156,14 @@ func TestMiddleware_RecovererHidesSecrets(t *testing.T) {
 	})
 }
 
+func TestMiddleware_RecovererURLOnOneLine(t *testing.T) {
+	handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("oh\nmy!") })
+	l := &mockLgr{}
+	req := httptest.NewRequest("GET", "/failed?a=x\u2028y\u2029z\u0085end", http.NoBody)
+	Recoverer(l)(handler).ServeHTTP(httptest.NewRecorder(), req)
+	assert.Contains(t, l.buf.String(), "request panic for /failed?a=x y z end from 192.0.2.1:1234, oh\nmy!")
+}
+
 func TestMiddleware_RecovererAbortHandler(t *testing.T) {
 	handler := http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		panic(http.ErrAbortHandler)

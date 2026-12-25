@@ -108,7 +108,7 @@ func Recoverer(l logger.Backend) func(http.Handler) http.Handler {
 					if rvr == http.ErrAbortHandler {
 						panic(rvr)
 					}
-					l.Logf("request panic for %s from %s, %v", urlmask.String(r.URL), r.RemoteAddr, rvr)
+					l.Logf("request panic for %s from %s, %v", errLineBreaks.Replace(urlmask.String(r.URL)), r.RemoteAddr, rvr)
 					l.Logf("%s", debug.Stack()) // an argument, as a stack can have "%" in it: yaml.v3 is "yaml%2ev3" there
 					http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 				}
