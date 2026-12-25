@@ -21,7 +21,14 @@ func TestString(t *testing.T) {
 		{"token", "/test?token=abc123&a=1", "/test?a=1&token=********"},
 		{"other letter case", "/test?Token=abc123", "/test?Token=********"},
 		{"every value of a repeated parameter", "/test?token=abc123&token=def456", "/test?token=********&token=********"},
-		{"part that can't be parsed", "/test?a=1&token=abc123%2", "/test?a=1"},
+		{"nothing to hide, broken escape", "/test?z=100%&a=1", "/test?z=100%&a=1"},
+		{"nothing to hide, semicolon", "/test?z=1;a=2&b=3", "/test?z=1;a=2&b=3"},
+		{"escaped name", "/test?to%6Ben=abc123", "/test?token=********"},
+		{"broken escape in the hidden value", "/test?a=1&token=abc123%2", "/test?a=1"},
+		{"broken escape in another value", "/test?z=%2&token=abc123", "/test?token=********"},
+		{"semicolon in the hidden value", "/test?a=1&token=abc123;def456", "/test?a=1"},
+		{"semicolon before the hidden name", "/test?a=1;token=abc123", "/test"},
+		{"broken escape in the name", "/test?a=1&token%=abc123", "/test?a=1"},
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {

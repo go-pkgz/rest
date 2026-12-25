@@ -148,6 +148,12 @@ func TestMiddleware_RecovererHidesSecrets(t *testing.T) {
 			assert.NotContains(t, l.buf.String(), "abc123")
 		})
 	}
+	t.Run("broken query with nothing to hide", func(t *testing.T) {
+		l := &mockLgr{}
+		req := httptest.NewRequest("GET", "/failed?z=100%&a=1", http.NoBody)
+		Recoverer(l)(handler).ServeHTTP(httptest.NewRecorder(), req)
+		assert.Contains(t, l.buf.String(), "request panic for /failed?z=100%&a=1 from 192.0.2.1:1234, oh my!")
+	})
 }
 
 func TestMiddleware_RecovererAbortHandler(t *testing.T) {

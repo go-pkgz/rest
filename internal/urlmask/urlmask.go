@@ -4,6 +4,7 @@ package urlmask
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -18,36 +19,38 @@ func String(u *url.URL) string {
 	return masked.String()
 }
 
-// sanitizeQuery hides query values for keysToHide. May change order of query params.
-// May escape unescaped query params, drops the ones that can't be parsed.
+// sanitizeQuery hides query values for keysToHide. A query with nothing to hide stays as it is. Otherwise the params
+// are sorted and escaped, and the ones that can't be parsed are dropped, as their values can't be hidden.
 func sanitizeQuery(rawQuery string) string {
-	// note that we skip non-nil error further
-	query, err := url.ParseQuery(rawQuery)
-
-	isHidden := func(key string) bool {
-		for _, k := range keysToHide {
-			if strings.EqualFold(k, key) {
-				return true
-			}
-		}
-		return false
+	if !hasHidden(rawQuery) {
+		return rawQuery
 	}
 
-	present := false
+	query, _ := url.ParseQuery(rawQuery) // has the params it could parse even on an error
 	for key, values := range query {
 		if isHidden(key) {
-			present = true
 			for i := range values {
 				values[i] = mask
 			}
 		}
 	}
 
-	// short circuit
-	if (err == nil) && !present {
-		return rawQuery
-	}
-
 	// Encode escapes the asterisks, a query can have them as they are
 	return strings.ReplaceAll(query.Encode(), url.QueryEscape(mask), mask)
+}
+
+// hasHidden looks for keysToHide in the text of the query, as url.ParseQuery leaves out a param with a broken escape
+// or a semicolon. A key that can't be unescaped counts as hidden, it could be any.
+func hasHidden(rawQuery string) bool {
+	for param := range strings.FieldsFuncSeq(rawQuery, func(r rune) bool { return r == '&' || r == ';' }) {
+		rawKey, _, _ := strings.Cut(param, "=")
+		if key, err := url.QueryUnescape(rawKey); err != nil || isHidden(key) {
+			return true
+		}
+	}
+	return false
+}
+
+func isHidden(key string) bool {
+	return slices.ContainsFunc(keysToHide, func(k string) bool { return strings.EqualFold(k, key) })
 }

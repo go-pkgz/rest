@@ -174,5 +174,10 @@ func TestErrorLogHidesSecrets(t *testing.T) {
 				assert.NotContains(t, l.buf.String(), "abc123")
 			})
 		}
+		t.Run(p.name+" broken query with nothing to hide", func(t *testing.T) {
+			l := &mockLgr{}
+			p.send(httptest.NewRecorder(), httptest.NewRequest("GET", "/test?z=100%&a=1", http.NoBody), l)
+			assert.Contains(t, l.buf.String(), "details - bad - 400 - 192.0.2.1 - /test?z=100%&a=1 [caused by ")
+		})
 	}
 }
