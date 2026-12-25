@@ -475,7 +475,7 @@ func TestGzipWriterInterfaces(t *testing.T) {
 	t.Run("flush without a body commits the status", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		gw := &gzipResponseWriter{ResponseWriter: rec, gzCts: gzDefaultContentTypes}
-		gw.flush()
+		require.NoError(t, gw.flush())
 		gw.close(true)
 		assert.Equal(t, http.StatusOK, rec.Code)
 	})
@@ -579,6 +579,148 @@ func TestGzipFirstStatusWins(t *testing.T) {
 
 	assert.Equal(t, http.StatusTeapot, rec.Code)
 }
+
+// a status set after the body has started is ignored, as net/http does, and must not start compression in the middle
+func TestGzipWriteHeaderAfterBodyStarted(t *testing.T) {
+	tbl := []struct {
+		name, body string
+		handler    http.HandlerFunc
+	}{
+		{name: "after write", body: "PNGDATAboom\n", handler: func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "image/png")
+			_, err := w.Write([]byte("PNGDATA"))
+			assert.NoError(t, err)
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}},
+		{name: "after flush", body: "hello", handler: func(w http.ResponseWriter, _ *http.Request) {
+			assert.NoError(t, http.NewResponseController(w).Flush())
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, err := w.Write([]byte("hello"))
+			assert.NoError(t, err)
+		}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(Gzip()(tt.handler))
+			defer ts.Close()
+			req, err := http.NewRequest(http.MethodGet, ts.URL, http.NoBody)
+			require.NoError(t, err)
+			req.Header.Set("Accept-Encoding", "gzip")
+			resp, err := ts.Client().Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Empty(t, resp.Header.Get("Content-Encoding"))
+			assert.Equal(t, tt.body, string(body))
+		})
+	}
+}
+
+// a middleware that offers only Unwrap, as net/http suggests, must not let a flush go around the compressor
+func TestGzipFlushWithResponseController(t *testing.T) {
+	unwrapOnly := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { next.ServeHTTP(unwrapWriter{w}, r) })
+	}
+	tbl := []struct {
+		name   string
+		wrap   func(http.Handler) http.Handler
+		err    error
+		status int // the status set after the flush counts only if nothing was flushed
+	}{
+		{name: "plain server writer", wrap: func(h http.Handler) http.Handler { return h }, status: http.StatusOK},
+		{name: "writer with Unwrap only", wrap: unwrapOnly, status: http.StatusOK},
+		{name: "Timeout can't flush", wrap: Timeout(time.Minute), err: http.ErrNotSupported, status: http.StatusTeapot},
+		{name: "another Gzip under Timeout", wrap: func(h http.Handler) http.Handler { return Timeout(time.Minute)(Gzip()(h)) },
+			err: http.ErrNotSupported, status: http.StatusTeapot},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(tt.wrap(Gzip()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/plain")
+				assert.ErrorIs(t, http.NewResponseController(w).Flush(), tt.err)
+				w.WriteHeader(http.StatusTeapot)
+				_, err := w.Write([]byte("hello"))
+				assert.NoError(t, err)
+			}))))
+			defer ts.Close()
+			req, err := http.NewRequest(http.MethodGet, ts.URL, http.NoBody)
+			require.NoError(t, err)
+			req.Header.Set("Accept-Encoding", "gzip")
+			resp, err := ts.Client().Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			assert.Equal(t, tt.status, resp.StatusCode)
+			assert.Equal(t, "gzip", resp.Header.Get("Content-Encoding"))
+			gz, err := gzip.NewReader(resp.Body)
+			require.NoError(t, err)
+			body, err := io.ReadAll(gz)
+			require.NoError(t, err)
+			assert.Equal(t, "hello", string(body))
+		})
+	}
+}
+
+type unwrapWriter struct{ http.ResponseWriter }
+
+func (w unwrapWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func TestGzipFlushError(t *testing.T) {
+	errLost := errors.New("connection lost")
+	tbl := []struct {
+		name  string
+		w     brokenWriter
+		wrap  func(brokenWriter) http.ResponseWriter
+		ctype string
+	}{
+		{name: "not compressed", w: brokenWriter{flushErr: errLost}, ctype: "image/png"},
+		{name: "compressed", w: brokenWriter{flushErr: errLost}, ctype: "text/plain"},
+		{name: "compressor can't write", w: brokenWriter{writeErr: errLost}, ctype: "text/plain"},
+		{name: "writer with Unwrap only", w: brokenWriter{flushErr: errLost}, ctype: "text/plain",
+			wrap: func(w brokenWriter) http.ResponseWriter { return unwrapWriter{w} }},
+		{name: "writer with Hijack", w: brokenWriter{flushErr: errLost}, ctype: "text/plain",
+			wrap: func(w brokenWriter) http.ResponseWriter {
+				return struct {
+					brokenWriter
+					http.Hijacker
+				}{brokenWriter: w}
+			}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.w.ResponseWriter = httptest.NewRecorder()
+			w := http.ResponseWriter(tt.w)
+			if tt.wrap != nil {
+				w = tt.wrap(tt.w)
+			}
+			called := false
+			h := Gzip()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				called = true
+				w.Header().Set("Content-Type", tt.ctype)
+				assert.ErrorIs(t, http.NewResponseController(w).Flush(), errLost)
+				assert.NotPanics(t, w.(http.Flusher).Flush)
+			}))
+			req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+			req.Header.Set("Accept-Encoding", "gzip")
+			h.ServeHTTP(w, req)
+			assert.True(t, called)
+		})
+	}
+}
+
+// brokenWriter fails to write or to flush
+type brokenWriter struct {
+	http.ResponseWriter
+	writeErr, flushErr error
+}
+
+func (w brokenWriter) Write(b []byte) (int, error) { return len(b), w.writeErr }
+
+func (w brokenWriter) Flush() {}
+
+func (w brokenWriter) FlushError() error { return w.flushErr }
 
 func TestGzipInterimResponse(t *testing.T) {
 	body := strings.Repeat("after early hints. ", 40)

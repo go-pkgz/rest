@@ -325,9 +325,10 @@ the type sniffed from the first chunk of the body. By default the common textual
 for responses the handler already encoded (`Content-Encoding` set), and for partial responses (206 or a
 `Content-Range`), whose offsets describe the uncompressed representation. `Content-Length` is dropped when the
 body is compressed, interim 1xx responses pass through without becoming the final status, and `Flush` and
-`Hijack` pass through so streaming responses and protocol upgrades keep working. The wrapper offers those two
-only when the writer beneath it does, so composing with `Timeout`, which offers neither, does not leave a
-handler with a `Flush` that silently does nothing.
+`Hijack` pass through so streaming responses and protocol upgrades keep working. The wrapper offers `Hijack`
+only when the writer directly beneath it does, and `Flush` also when a writer further down the `Unwrap` chain
+can flush. Under `Timeout`, which offers neither, a handler is not left with a `Flush` that silently does
+nothing.
 
 One deviation is worth knowing about: sniffing means the status cannot be sent until the body arrives, so when
 a handler calls `WriteHeader` without setting `Content-Type`, headers it changes before the first `Write` still
