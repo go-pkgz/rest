@@ -105,3 +105,48 @@ func TestThrottleNegativeLimit(t *testing.T) {
 	mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })).ServeHTTP(rr, req)
 	assert.Equal(t, http.StatusOK, rr.Code)
 }
+
+func TestThrottleReleasesSlotOnPanic(t *testing.T) {
+	h := Throttle(1)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/panic" {
+			panic("oh my!")
+		}
+	}))
+	assert.PanicsWithValue(t, "oh my!", func() {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/panic", http.NoBody))
+	})
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest("GET", "/", http.NoBody))
+	assert.Equal(t, http.StatusOK, rr.Code, "the slot of the panicked request is free again")
+}
+
+func TestThrottleSharedByHandlers(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	mw := Throttle(1)
+	slow := mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		close(entered)
+		<-release
+	}))
+	other := mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	get := func(h http.Handler) int {
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest("GET", "/", http.NoBody))
+		return rr.Code
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		get(slow)
+	}()
+	<-entered
+	assert.Equal(t, http.StatusServiceUnavailable, get(other), "routers wrap every route, the limit is for all of them")
+	close(release)
+	<-done
+	assert.Equal(t, http.StatusOK, get(other))
+}
+
+func TestThrottleDisabledWraps(t *testing.T) {
+	assert.IsType(t, http.HandlerFunc(nil), Throttle(0)(http.NewServeMux()), "the same type as with a limit")
+	assert.NotNil(t, Throttle(0)(nil))
+}
