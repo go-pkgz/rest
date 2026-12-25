@@ -17,11 +17,12 @@ Dependencies are deliberately tiny: only `stretchr/testify` (tests) and `golang.
 
 ## Architecture
 
-Three public packages and one internal:
+Three public packages and two internal:
 - **`rest`** (root) — all middlewares plus JSON/error/file-server helpers.
 - **`logger`** — request-logging middleware, split out so it can be wired to any backend via the `logger.Backend` interface (`Logf(format, args...)`). Configured with functional options (`logger.New(logger.Prefix(...), logger.WithBody, ...)`).
 - **`realip`** — `realip.Get(r)` extracts the client IP from proxy headers. Used by `rest.RealIP`, `OnlyFrom` and the `logger` package. Only public IPs are accepted from headers. `realip.GetTrusted(r, trusted)` reads `X-Forwarded-For` (and with `realip.PreferXRealIP()` first `X-Real-IP`) only from a peer in the trusted list; `rest.RealIPWithTrustedProxies` sets `RemoteAddr` from it and removes the forwarding headers, so the later `realip.Get` calls agree with it.
 - **`internal/requestid`**: the request ID that `Trace` keeps in the request context, shared with the `logger` package, which can't import `rest` because `rest` imports it.
+- **`internal/urlmask`**: `urlmask.String(r.URL)`, the request URL with the values of secret query parameters hidden. Every log line with a request URL uses it: `logger`, `Recoverer` and `errDetailsMsg`. `urlmask.Text` does the same for a URL held as text, the `Referer` in the Apache format.
 
 ### Middleware conventions
 

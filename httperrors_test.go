@@ -151,3 +151,33 @@ func TestErrorDetailsMsgSingleLine(t *testing.T) {
 		})
 	}
 }
+
+func TestErrorLogHidesSecrets(t *testing.T) {
+	places := []struct {
+		name string
+		send func(w http.ResponseWriter, r *http.Request, l *mockLgr)
+	}{
+		{"SendErrorJSON", func(w http.ResponseWriter, r *http.Request, l *mockLgr) {
+			SendErrorJSON(w, r, l, 400, errors.New("bad"), "details")
+		}},
+		{"ErrorLogger", func(w http.ResponseWriter, r *http.Request, l *mockLgr) {
+			NewErrorLogger(l).Log(w, r, 400, errors.New("bad"), "details")
+		}},
+	}
+	for _, p := range places {
+		for _, key := range []string{"password", "passwd", "secret", "credentials", "token"} {
+			t.Run(p.name+" "+key, func(t *testing.T) {
+				l := &mockLgr{}
+				req := httptest.NewRequest("GET", "/test?"+key+"=abc123&a=b%20c", http.NoBody)
+				p.send(httptest.NewRecorder(), req, l)
+				assert.Contains(t, l.buf.String(), "details - bad - 400 - 192.0.2.1 - /test?a=b c&"+key+"=******** [caused by ")
+				assert.NotContains(t, l.buf.String(), "abc123")
+			})
+		}
+		t.Run(p.name+" broken query with nothing to hide", func(t *testing.T) {
+			l := &mockLgr{}
+			p.send(httptest.NewRecorder(), httptest.NewRequest("GET", "/test?z=100%&a=1", http.NoBody), l)
+			assert.Contains(t, l.buf.String(), "details - bad - 400 - 192.0.2.1 - /test?z=100%&a=1 [caused by ")
+		})
+	}
+}

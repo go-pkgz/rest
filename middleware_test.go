@@ -137,6 +137,25 @@ func TestMiddleware_Recoverer(t *testing.T) {
 	assert.Equal(t, "blah blah", string(b))
 }
 
+func TestMiddleware_RecovererHidesSecrets(t *testing.T) {
+	handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("oh my!") })
+	for _, key := range []string{"password", "passwd", "secret", "credentials", "token"} {
+		t.Run(key, func(t *testing.T) {
+			l := &mockLgr{}
+			req := httptest.NewRequest("GET", "/failed?"+key+"=abc123&a=1", http.NoBody)
+			Recoverer(l)(handler).ServeHTTP(httptest.NewRecorder(), req)
+			assert.Contains(t, l.buf.String(), "request panic for /failed?a=1&"+key+"=******** from 192.0.2.1:1234, oh my!")
+			assert.NotContains(t, l.buf.String(), "abc123")
+		})
+	}
+	t.Run("broken query with nothing to hide", func(t *testing.T) {
+		l := &mockLgr{}
+		req := httptest.NewRequest("GET", "/failed?z=100%&a=1", http.NoBody)
+		Recoverer(l)(handler).ServeHTTP(httptest.NewRecorder(), req)
+		assert.Contains(t, l.buf.String(), "request panic for /failed?z=100%&a=1 from 192.0.2.1:1234, oh my!")
+	})
+}
+
 func TestMiddleware_RecovererAbortHandler(t *testing.T) {
 	handler := http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		panic(http.ErrAbortHandler)

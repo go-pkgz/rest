@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -598,35 +597,6 @@ func (errReader) Read(_ []byte) (n int, err error) {
 	return 0, errors.New("test error")
 }
 
-func TestSanitizeReqURL(t *testing.T) {
-	tbl := []struct {
-		in  string
-		out string
-	}{
-		{"", ""},
-		{"xyz=123", "xyz=123"},
-		{"foo=bar&foo=buzz", "foo=bar&foo=buzz"},
-		{"foo=%2&password=1234", "password=********"},
-		{"xyz=123&seCret=asdfghjk", "seCret=********&xyz=123"},
-		{"xyz=123&secret=asdfghjk&key=val", "key=val&secret=********&xyz=123"},
-		{"xyz=123&secret=asdfghjk&key=val&password=1234", "key=val&password=********&secret=********&xyz=123"},
-		{"xyz=тест&passwoRD=1234", "passwoRD=********&xyz=тест"},
-		{"xyz=тест&password=1234&bar=buzz", "bar=buzz&password=********&xyz=тест"},
-		{"xyz=тест&password=пароль&bar=buzz", "bar=buzz&password=********&xyz=тест"},
-		{"xyz=тест&password=пароль&bar=buzz&q=?sss?ccc", "bar=buzz&password=********&q=?sss?ccc&xyz=тест"},
-	}
-	unesc := func(s string) string {
-		s, _ = url.QueryUnescape(s)
-		return s
-	}
-	var l *Middleware
-	for i, tt := range tbl {
-		t.Run(tt.in, func(t *testing.T) {
-			assert.Equal(t, tt.out, unesc(l.sanitizeQuery(tt.in)), "check #%d, %s", i, tt.in)
-		})
-	}
-}
-
 func TestLoggerApacheCombined(t *testing.T) {
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -659,6 +629,34 @@ func TestLoggerApacheCombined(t *testing.T) {
 	t.Log(s)
 	assert.True(t, strings.HasPrefix(s, "127.0.0.1!masked - user ["))
 	assert.True(t, strings.HasSuffix(s, ` "POST /blah?key=val&password=********&var=123 HTTP/1.1" 200 9 "" "Go-http-client/1.1"`), s)
+}
+
+func TestLoggerApacheCombinedReferer(t *testing.T) {
+	tbl := []struct {
+		name, referer, logged string
+	}{
+		{"no referer", "", ""},
+		{"nothing to hide", "https://example.com/a%20b?q=%2A&b=1&a=2#top", "https://example.com/a%20b?q=%2A&b=1&a=2#top"},
+		{"nothing to hide, broken escape", "https://example.com/?z=100%&a=1", "https://example.com/?z=100%&a=1"},
+		{"secret value", "https://example.com/reset?token=abc123&a=1", "https://example.com/reset?a=1&token=********"},
+		{"secret value before a fragment", "https://example.com/reset?token=abc123#top", "https://example.com/reset?token=********#top"},
+		{"secret value in the fragment", "https://example.com/#/reset?token=abc123", "https://example.com/#/reset?token=********"},
+		{"secret value in the fragment after a query", "https://example.com/?b=1&a=2#/reset?token=abc123",
+			"https://example.com/?b=1&a=2#/reset?token=********"},
+		{"not a url", "://%zz?token=abc123", "://%zz?token=********"},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			lb := &mockLgr{}
+			handler := New(Log(lb), ApacheCombined).Handler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			req := httptest.NewRequest("GET", "/style.css", http.NoBody)
+			req.Header.Set("Referer", tt.referer)
+			req.Header.Set("User-Agent", "agent")
+			handler.ServeHTTP(httptest.NewRecorder(), req)
+			assert.True(t, strings.HasSuffix(lb.buf.String(), ` "GET /style.css HTTP/1.1" 200 0 "`+tt.logged+`" "agent"`), lb.buf.String())
+			assert.Equal(t, tt.referer, req.Header.Get("Referer"), "the header itself is not changed")
+		})
+	}
 }
 
 func TestAnonymizeIP(t *testing.T) {

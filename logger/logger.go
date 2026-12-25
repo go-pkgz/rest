@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/go-pkgz/rest/internal/requestid"
+	"github.com/go-pkgz/rest/internal/urlmask"
 	"github.com/go-pkgz/rest/realip"
 )
 
@@ -103,9 +104,7 @@ func (l *Middleware) Handler(next http.Handler) http.Handler {
 		defer func() {
 			t2 := time.Now()
 
-			u := *r.URL // shallow copy
-			u.RawQuery = l.sanitizeQuery(u.RawQuery)
-			rawurl := u.String()
+			rawurl := urlmask.String(r.URL)
 			if unescURL, err := url.QueryUnescape(rawurl); err == nil {
 				rawurl = unescURL
 			}
@@ -220,7 +219,7 @@ func (l *Middleware) formatApacheCombined(r *http.Request, p *logParts) string {
 	bld.WriteString(strconv.Itoa(p.respSize))
 
 	bld.WriteString(` "`)
-	bld.WriteString(r.Header.Get("Referer"))
+	bld.WriteString(urlmask.Text(r.Header.Get("Referer")))
 	bld.WriteString(`" "`)
 	bld.WriteString(r.Header.Get("User-Agent"))
 	bld.WriteString(`"`)
@@ -319,41 +318,6 @@ func peek(r io.Reader, n int64) (reader io.Reader, s string, hasMore bool, err e
 type errorReader struct{ err error }
 
 func (e errorReader) Read([]byte) (int, error) { return 0, e.err }
-
-var keysToHide = []string{"password", "passwd", "secret", "credentials", "token"}
-
-// Hide query values for keysToHide. May change order of query params.
-// May escape unescaped query params.
-func (l *Middleware) sanitizeQuery(rawQuery string) string {
-	// note that we skip non-nil error further
-	query, err := url.ParseQuery(rawQuery)
-
-	isHidden := func(key string) bool {
-		for _, k := range keysToHide {
-			if strings.EqualFold(k, key) {
-				return true
-			}
-		}
-		return false
-	}
-
-	present := false
-	for key, values := range query {
-		if isHidden(key) {
-			present = true
-			for i := range values {
-				values[i] = "********"
-			}
-		}
-	}
-
-	// short circuit
-	if (err == nil) && !present {
-		return rawQuery
-	}
-
-	return query.Encode()
-}
 
 // AnonymizeIP resets the last part of IPv4 to 0 and the low 80 bits of IPv6 to 0,
 // keeping the /48 network: 123.212.12.78 becomes 123.212.12.0, 2001:db8:abcd:12::1 becomes 2001:db8:abcd::.
