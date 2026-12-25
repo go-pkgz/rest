@@ -479,3 +479,31 @@ func TestBasicAuthHashedWrongUserStillHashes(t *testing.T) {
 		})
 	}
 }
+
+func TestBasicAuthUserPasswdRejects(t *testing.T) {
+	tbl := []struct {
+		name         string
+		mw           func(http.Handler) http.Handler
+		status       int
+		body, prompt string
+	}{
+		{name: "without prompt", mw: BasicAuthWithUserPasswd("dev", "good"), status: http.StatusForbidden},
+		{name: "with prompt", mw: BasicAuthWithPrompt("dev", "good"), status: http.StatusUnauthorized,
+			body: "Unauthorized\n", prompt: `Basic realm="restricted", charset="UTF-8"`},
+	}
+	for _, tt := range tbl {
+		for _, creds := range [][2]string{{"wrong", "good"}, {"dev", "wrong"}, {"", ""}} {
+			t.Run(fmt.Sprintf("%s, %s:%s", tt.name, creds[0], creds[1]), func(t *testing.T) {
+				req := httptest.NewRequest("GET", "/something", http.NoBody)
+				req.SetBasicAuth(creds[0], creds[1])
+				rr := httptest.NewRecorder()
+				tt.mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+					t.Error("handler called without valid credentials")
+				})).ServeHTTP(rr, req)
+				assert.Equal(t, tt.status, rr.Code)
+				assert.Equal(t, tt.body, rr.Body.String())
+				assert.Equal(t, tt.prompt, rr.Header().Get("WWW-Authenticate"))
+			})
+		}
+	}
+}
