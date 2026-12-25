@@ -138,9 +138,9 @@ func (w *gzipResponseWriter) close(finished bool) {
 }
 
 // flush pushes buffered data out, keeping streaming responses working through the compressor
-func (w *gzipResponseWriter) flush() {
+func (w *gzipResponseWriter) flush() error {
 	if w.hijacked {
-		return
+		return nil
 	}
 	// decide before the headers leave, otherwise a later write could be compressed after the client
 	// was already told the body is identity
@@ -148,9 +148,11 @@ func (w *gzipResponseWriter) flush() {
 		w.commit(w.Header().Get("Content-Type"))
 	}
 	if w.gz != nil {
-		_ = w.gz.Flush()
+		if err := w.gz.Flush(); err != nil {
+			return fmt.Errorf("flush gzip stream: %w", err)
+		}
 	}
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 // hijack passes through to the underlying writer for protocol upgrades
@@ -184,12 +186,15 @@ func (w *gzipResponseWriter) hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return conn, rw, nil
 }
 
-// the wrapper must offer exactly the optional interfaces the underlying writer has, otherwise a
-// handler's type assertion succeeds and the call then does nothing, which is how http.TimeoutHandler
-// (offering neither) would silently lose a Flush
+// the wrapper must offer only what the writers underneath can do, otherwise a handler's type assertion
+// succeeds and the call then does nothing, which is how http.TimeoutHandler (offering neither) would
+// silently lose a Flush. Hijack needs the writer directly beneath, Flush also finds one through Unwrap
 type gzipFlusher struct{ *gzipResponseWriter }
 
-func (w gzipFlusher) Flush() { w.flush() }
+func (w gzipFlusher) Flush() { _ = w.flush() }
+
+// FlushError lets http.ResponseController report a failed flush, which Flush has no way to return
+func (w gzipFlusher) FlushError() error { return w.flush() }
 
 type gzipHijacker struct{ *gzipResponseWriter }
 
@@ -197,7 +202,10 @@ func (w gzipHijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) { return w.h
 
 type gzipFlushHijacker struct{ *gzipResponseWriter }
 
-func (w gzipFlushHijacker) Flush() { w.flush() }
+func (w gzipFlushHijacker) Flush() { _ = w.flush() }
+
+// FlushError lets http.ResponseController report a failed flush, which Flush has no way to return
+func (w gzipFlushHijacker) FlushError() error { return w.flush() }
 
 func (w gzipFlushHijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) { return w.hijack() }
 

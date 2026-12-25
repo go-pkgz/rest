@@ -475,7 +475,7 @@ func TestGzipWriterInterfaces(t *testing.T) {
 	t.Run("flush without a body commits the status", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		gw := &gzipResponseWriter{ResponseWriter: rec, gzCts: gzDefaultContentTypes}
-		gw.flush()
+		require.NoError(t, gw.flush())
 		gw.close(true)
 		assert.Equal(t, http.StatusOK, rec.Code)
 	})
@@ -666,6 +666,61 @@ func TestGzipFlushWithResponseController(t *testing.T) {
 type unwrapWriter struct{ http.ResponseWriter }
 
 func (w unwrapWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func TestGzipFlushError(t *testing.T) {
+	errLost := errors.New("connection lost")
+	tbl := []struct {
+		name  string
+		w     brokenWriter
+		wrap  func(brokenWriter) http.ResponseWriter
+		ctype string
+	}{
+		{name: "not compressed", w: brokenWriter{flushErr: errLost}, ctype: "image/png"},
+		{name: "compressed", w: brokenWriter{flushErr: errLost}, ctype: "text/plain"},
+		{name: "compressor can't write", w: brokenWriter{writeErr: errLost}, ctype: "text/plain"},
+		{name: "writer with Unwrap only", w: brokenWriter{flushErr: errLost}, ctype: "text/plain",
+			wrap: func(w brokenWriter) http.ResponseWriter { return unwrapWriter{w} }},
+		{name: "writer with Hijack", w: brokenWriter{flushErr: errLost}, ctype: "text/plain",
+			wrap: func(w brokenWriter) http.ResponseWriter {
+				return struct {
+					brokenWriter
+					http.Hijacker
+				}{brokenWriter: w}
+			}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.w.ResponseWriter = httptest.NewRecorder()
+			w := http.ResponseWriter(tt.w)
+			if tt.wrap != nil {
+				w = tt.wrap(tt.w)
+			}
+			called := false
+			h := Gzip()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				called = true
+				w.Header().Set("Content-Type", tt.ctype)
+				assert.ErrorIs(t, http.NewResponseController(w).Flush(), errLost)
+				assert.NotPanics(t, w.(http.Flusher).Flush)
+			}))
+			req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+			req.Header.Set("Accept-Encoding", "gzip")
+			h.ServeHTTP(w, req)
+			assert.True(t, called)
+		})
+	}
+}
+
+// brokenWriter fails to write or to flush
+type brokenWriter struct {
+	http.ResponseWriter
+	writeErr, flushErr error
+}
+
+func (w brokenWriter) Write(b []byte) (int, error) { return len(b), w.writeErr }
+
+func (w brokenWriter) Flush() {}
+
+func (w brokenWriter) FlushError() error { return w.flushErr }
 
 func TestGzipInterimResponse(t *testing.T) {
 	body := strings.Repeat("after early hints. ", 40)
