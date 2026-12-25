@@ -133,7 +133,11 @@ func TestIsPublicIP(t *testing.T) {
 		{name: "boundary 172.15.255.255 public", ip: "172.15.255.255", public: true},
 		{name: "boundary 172.32.0.0 public", ip: "172.32.0.0", public: true},
 		{name: "boundary 100.63.255.255 public", ip: "100.63.255.255", public: true},
+		{name: "boundary 100.127.255.255 shared", ip: "100.127.255.255", public: false},
 		{name: "boundary 100.128.0.0 public", ip: "100.128.0.0", public: true},
+		{name: "boundary 198.17.255.255 public", ip: "198.17.255.255", public: true},
+		{name: "boundary 198.19.255.255 benchmarking", ip: "198.19.255.255", public: false},
+		{name: "boundary 198.20.0.0 public", ip: "198.20.0.0", public: true},
 
 		// special IPv4
 		{name: "loopback", ip: "127.0.0.1", public: false},
