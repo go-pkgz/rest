@@ -656,6 +656,158 @@ func TestReject(t *testing.T) {
 	}
 }
 
+// the order section of README.md states these results
+func TestMiddlewareOrder(t *testing.T) {
+	serve := func(h http.Handler, method string, headers ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/something", http.NoBody)
+		for i := 0; i+1 < len(headers); i += 2 {
+			req.Header.Set(headers[i], headers[i+1])
+		}
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	// late runs h after the deadline, when the client has its answer, and waits until everything inside Timeout is done
+	late := func(t *testing.T, h http.HandlerFunc, outside, inside func(http.Handler) http.Handler) {
+		t.Helper()
+		release, done := make(chan struct{}), make(chan struct{})
+		waiting := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			<-release
+			h(w, r)
+		})
+		finish := func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(done)
+				next.ServeHTTP(w, r)
+			})
+		}
+		rr := serve(Wrap(waiting, outside, Timeout(time.Millisecond), finish, inside), "GET")
+		assert.Equal(t, http.StatusGatewayTimeout, rr.Code)
+		close(release)
+		<-done
+	}
+	none := func(next http.Handler) http.Handler { return next }
+
+	t.Run("logger and timeout", func(t *testing.T) {
+		l := &mockLgr{}
+		reqLogger := logger.New(logger.Log(l)).Handler
+		late(t, ok, reqLogger, none)
+		assert.Contains(t, l.buf.String(), " - 504 (")
+
+		l.buf.Reset()
+		late(t, func(http.ResponseWriter, *http.Request) {}, none, reqLogger)
+		assert.Contains(t, l.buf.String(), " - 200 (", "inside the timeout")
+
+		l.buf.Reset()
+		late(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) }, none, reqLogger)
+		assert.Contains(t, l.buf.String(), " - 201 (", "inside the timeout, the status of the handler")
+	})
+
+	t.Run("logger and recoverer", func(t *testing.T) {
+		reqLog := &mockLgr{}
+		reqLogger := logger.New(logger.Log(reqLog)).Handler
+		assert.Equal(t, http.StatusInternalServerError, serve(Wrap(http.HandlerFunc(panicForOrder), reqLogger, Recoverer(&mockLgr{})), "GET").Code)
+		assert.Contains(t, reqLog.buf.String(), " - 500 (")
+
+		reqLog.buf.Reset()
+		assert.Equal(t, http.StatusInternalServerError, serve(Wrap(http.HandlerFunc(panicForOrder), Recoverer(&mockLgr{}), reqLogger), "GET").Code)
+		assert.Contains(t, reqLog.buf.String(), " - 200 (", "logged before the recoverer answers")
+	})
+
+	t.Run("recoverer and timeout", func(t *testing.T) {
+		l := &mockLgr{}
+		serve(Wrap(http.HandlerFunc(panicForOrder), Timeout(time.Minute), Recoverer(l)), "GET")
+		assert.Contains(t, l.buf.String(), "panicForOrder", "stack of the goroutine that panicked")
+
+		l.buf.Reset()
+		serve(Wrap(http.HandlerFunc(panicForOrder), Recoverer(l), Timeout(time.Minute)), "GET")
+		assert.Contains(t, l.buf.String(), "request panic")
+		assert.Contains(t, l.buf.String(), "goroutine ")
+		assert.NotContains(t, l.buf.String(), "panicForOrder")
+
+		l.buf.Reset()
+		release, done := make(chan struct{}), make(chan struct{})
+		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer close(done)
+			<-release
+			panicForOrder(w, r)
+		})
+		rr := &hookedRecorder{ResponseRecorder: httptest.NewRecorder(), beforeHeader: func() {
+			close(release) // the panic comes after the deadline, but before Timeout and Recoverer return
+			<-done
+		}}
+		Wrap(h, Recoverer(l), Timeout(time.Millisecond)).ServeHTTP(rr, httptest.NewRequest("GET", "/something", http.NoBody))
+		assert.Equal(t, http.StatusGatewayTimeout, rr.Code)
+		assert.Empty(t, l.buf.String(), "a panic after the deadline, recoverer outside")
+
+		l.buf.Reset()
+		late(t, panicForOrder, none, Recoverer(l))
+		assert.Contains(t, l.buf.String(), "panicForOrder", "a panic after the deadline")
+	})
+
+	t.Run("path changes and router", func(t *testing.T) {
+		router := func(onRoute func(http.Handler) http.Handler) http.Handler {
+			mux := http.NewServeMux()
+			mux.Handle("/something", onRoute(ok))
+			return mux
+		}
+		get := func(h http.Handler, path string) int {
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, httptest.NewRequest("GET", path, http.NoBody))
+			return rr.Code
+		}
+		assert.Equal(t, http.StatusOK, get(Wrap(router(none), StripSlashes), "/something/"))
+		assert.Equal(t, http.StatusNotFound, get(router(StripSlashes), "/something/"))
+		assert.Equal(t, http.StatusOK, get(Wrap(router(none), Rewrite("/old", "/something")), "/old"))
+		assert.Equal(t, http.StatusNotFound, get(router(Rewrite("/old", "/something")), "/old"))
+
+		mux := http.NewServeMux()
+		mux.Handle("/images/", ok)
+		rr := httptest.NewRecorder()
+		StripSlashes(mux).ServeHTTP(rr, httptest.NewRequest("GET", "/images/", http.NoBody))
+		assert.Equal(t, "/images/", rr.Header().Get("Location"), "redirect to the same path")
+	})
+
+	t.Run("cors and authentication", func(t *testing.T) {
+		preflight := []string{"Origin", "https://example.com", "Access-Control-Request-Method", "POST"}
+		auth := BasicAuthWithUserPasswd("user", "passwd")
+		assert.Equal(t, http.StatusNoContent, serve(Wrap(ok, CORS(), auth), "OPTIONS", preflight...).Code)
+		assert.Equal(t, http.StatusUnauthorized, serve(Wrap(ok, auth, CORS()), "OPTIONS", preflight...).Code)
+	})
+
+	t.Run("nocache and cache control", func(t *testing.T) {
+		cacheControl := CacheControl(time.Hour, "v1")
+		etag := serve(Wrap(ok, cacheControl), "GET").Header().Get("Etag")
+		assert.Equal(t, http.StatusNotModified, serve(Wrap(ok, cacheControl), "GET", "If-None-Match", etag).Code)
+		rr := serve(Wrap(ok, NoCache, cacheControl), "GET", "If-None-Match", etag)
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.Equal(t, serve(Wrap(ok, cacheControl), "GET").Header().Values("Cache-Control"), rr.Header().Values("Cache-Control"))
+	})
+
+	t.Run("timeout and headers set outside", func(t *testing.T) {
+		vary := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Header().Add("Vary", "Cookie") })
+		get := func(mws ...func(http.Handler) http.Handler) []string {
+			return serve(Wrap(vary, mws...), "GET", "Origin", "https://example.com", "Accept-Encoding", "gzip").Header().Values("Vary")
+		}
+		assert.Equal(t, []string{"Origin", "Accept-Encoding", "Cookie"}, get(CORS(), Gzip()))
+		assert.Equal(t, []string{"Cookie"}, get(CORS(), Gzip(), Timeout(time.Minute)))
+	})
+}
+
+// hookedRecorder calls beforeHeader before it records the status
+type hookedRecorder struct {
+	*httptest.ResponseRecorder
+	beforeHeader func()
+}
+
+func (h *hookedRecorder) WriteHeader(code int) {
+	h.beforeHeader()
+	h.ResponseRecorder.WriteHeader(code)
+}
+
+func panicForOrder(http.ResponseWriter, *http.Request) { panic("oh my!") }
+
 type mockLgr struct {
 	buf bytes.Buffer
 }
