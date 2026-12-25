@@ -334,3 +334,19 @@ func TestBenchmark_VariableLoad(t *testing.T) {
 	assert.Equal(t, int64(1000*1000), stats.MaxRespTime) // should be the max (1000ms = 1_000_000 microseconds)
 	assert.Equal(t, int64(10*1000), stats.MinRespTime)   // should be the min (10ms = 10_000 microseconds)
 }
+
+func TestBenchmark_CleanupDropsAllExpired(t *testing.T) {
+	bench := NewBenchmarks().WithTimeRange(time.Minute)
+	now := time.Date(2018, time.January, 1, 0, 0, 0, 0, time.UTC)
+	bench.nowFn = func() time.Time { return now }
+	for range 60 {
+		bench.update(time.Millisecond)
+		now = now.Add(time.Second)
+	}
+	assert.Equal(t, 60, bench.Stats(time.Minute).Requests)
+
+	now = now.Add(time.Hour)
+	bench.update(time.Millisecond)
+	assert.Equal(t, 1, bench.data.Len(), "the first request after a quiet hour drops everything older than a minute")
+	assert.Equal(t, 1, bench.Stats(2*time.Hour).Requests)
+}
