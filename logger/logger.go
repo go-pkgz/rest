@@ -135,7 +135,7 @@ func (l *Middleware) Handler(next http.Handler) http.Handler {
 
 			server := r.URL.Hostname()
 			if server == "" {
-				server = strings.Split(r.Host, ":")[0]
+				server = (&url.URL{Host: r.Host}).Hostname() // without the port and the brackets of an IPv6 address
 			}
 
 			p := &logParts{

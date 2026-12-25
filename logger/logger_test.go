@@ -915,3 +915,23 @@ type flushHijackRecorder struct{ *httptest.ResponseRecorder }
 func (flushHijackRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return nil, nil, errors.New("not used")
 }
+
+func TestLoggerHost(t *testing.T) {
+	for host, logged := range map[string]string{
+		"example.com":        "example.com",
+		"example.com:8080":   "example.com",
+		"127.0.0.1:8080":     "127.0.0.1",
+		"[::1]:8080":         "::1",
+		"[2001:db8::1]":      "2001:db8::1",
+		"[2001:db8::1]:8080": "2001:db8::1",
+	} {
+		t.Run(host, func(t *testing.T) {
+			lb := &mockLgr{}
+			handler := New(Log(lb)).Handler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			req := httptest.NewRequest("GET", "/something", http.NoBody)
+			req.Host = host
+			handler.ServeHTTP(httptest.NewRecorder(), req)
+			assert.Contains(t, lb.buf.String(), "GET - /something - "+logged+" - ")
+		})
+	}
+}
