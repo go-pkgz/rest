@@ -9,6 +9,7 @@ import (
 func Throttle(limit int64) func(http.Handler) http.Handler {
 	if limit <= 0 {
 		return func(h http.Handler) http.Handler {
+			// not h itself: callers get a non-nil http.HandlerFunc whatever the limit is
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) })
 		}
 	}

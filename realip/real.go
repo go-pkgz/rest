@@ -8,7 +8,8 @@ import (
 	"strings"
 )
 
-// nonPublicRanges are the special-use networks net.IP has no check of its own for.
+// nonPublicRanges are the networks rejected in addition to those net.IP checks. Other reserved ranges of the
+// registry, such as 240.0.0.0/4 and the documentation networks, are accepted as public.
 // reference: https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml
 var nonPublicRanges = []*net.IPNet{
 	{IP: net.IP{100, 64, 0, 0}, Mask: net.CIDRMask(10, 32)}, // shared address space (RFC 6598)
@@ -52,8 +53,9 @@ func Get(r *http.Request) (string, error) {
 	return parseRemoteAddr(r.RemoteAddr)
 }
 
-// isPublicIP checks if the IP is a valid public (globally routable) IP address. IsGlobalUnicast leaves out
-// loopback and link-local addresses, IsPrivate covers RFC 1918 and the IPv6 unique local addresses.
+// isPublicIP checks if Get accepts the IP from a header, which does not prove it is globally routable.
+// IsGlobalUnicast leaves out loopback and link-local addresses, IsPrivate covers RFC 1918 and the IPv6 unique
+// local addresses.
 func isPublicIP(ip net.IP) bool {
 	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !contains(nonPublicRanges, ip)
 }

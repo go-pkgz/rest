@@ -171,7 +171,8 @@ The body is not capped on its own, so put `SizeLimit` in front of it to bound wh
 ### Throttle middleware
 
 Limits the number of requests handled at the same time: with `rest.Throttle(100)`, a request arriving while 100
-are in flight gets `StatusServiceUnavailable` (503). A limit of 0 or less disables it.
+are in flight gets `StatusServiceUnavailable` (503). A limit of 0 or less disables it. All handlers wrapped by the
+middleware from one `Throttle` call share its limit; for separate limits, call `Throttle` for each.
 
 ### SizeLimit middleware
 
