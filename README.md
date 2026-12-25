@@ -127,6 +127,13 @@ and returns an HTTP 500 (Internal Server Error) status if possible.
 It prevents server crashes in case of panic in one of the controllers.
 The backend must not be nil: with a nil backend the logging call itself panics inside the recovery, so a nil-pointer panic escapes in place of the handler's and no 500 is sent.
 
+A 500 is possible only until the response has started: a final status, a write or a flush. After that `Recoverer` logs
+the panic and panics with `http.ErrAbortHandler`, so `net/http` cuts the response off and the client can tell that it is
+incomplete. A test that calls the handler directly, without a server, sees that panic. To know that the response has
+started, `Recoverer` wraps the response writer. The wrapper offers `Flush` and `Hijack` only when the writer beneath it
+does, and exposes that writer to `http.ResponseController` through `Unwrap`. `http.Pusher` and `http.CloseNotifier` are
+not available through it.
+
 `http.ErrAbortHandler` is re-panicked untouched and neither logged nor turned into a 500, as `net/http`
 relies on the sentinel reaching the server to abort the response and close the connection.
 

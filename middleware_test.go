@@ -190,6 +190,90 @@ func TestMiddleware_RecovererAbortHandler(t *testing.T) {
 	})
 }
 
+func TestMiddleware_RecovererStartedResponse(t *testing.T) {
+	flushed := func(w http.ResponseWriter, _ *http.Request) {
+		_, err := w.Write([]byte("partial"))
+		assert.NoError(t, err)
+		assert.NoError(t, http.NewResponseController(w).Flush())
+		panic("oh my!")
+	}
+	unflushed := func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, err := w.Write([]byte("partial"))
+		assert.NoError(t, err)
+		panic("oh my!")
+	}
+	direct := func(h http.Handler) http.Handler { return h }
+
+	tbl := []struct {
+		name    string
+		inside  func(http.Handler) http.Handler
+		handler http.HandlerFunc
+		body    string
+		err     error
+	}{
+		{name: "flushed", inside: direct, handler: flushed, body: "partial", err: io.ErrUnexpectedEOF},
+		{name: "not flushed", inside: direct, handler: unflushed, err: io.EOF},
+		{name: "flushed gzip", inside: Gzip(), handler: flushed, body: "partial", err: io.ErrUnexpectedEOF},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			l := &mockLgr{}
+			ts := httptest.NewServer(Recoverer(l)(tt.inside(tt.handler)))
+			defer ts.Close()
+
+			var body []byte
+			resp, err := ts.Client().Get(ts.URL + "/failed")
+			if err == nil {
+				defer resp.Body.Close()
+				body, err = io.ReadAll(resp.Body)
+			}
+			require.ErrorIs(t, err, tt.err, "the client must see that the response is cut off")
+			assert.Equal(t, tt.body, string(body))
+			ts.Close() // waits for the handler, which logs after the client got the partial body
+			assert.Contains(t, l.buf.String(), "request panic for /failed from")
+			assert.Contains(t, l.buf.String(), "oh my!")
+		})
+	}
+}
+
+func TestMiddleware_RecovererResponseNotStarted(t *testing.T) {
+	tbl := []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{name: "header set only", handler: func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-Test", "1")
+			panic("oh my!")
+		}},
+		{name: "early hints", handler: func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusEarlyHints)
+			panic("oh my!")
+		}},
+		{name: "invalid status", handler: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(0) }},
+		{name: "copy from a reader that panics", handler: func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.Copy(w, readerFunc(func([]byte) (int, error) { panic("oh my!") }))
+		}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(Recoverer(&mockLgr{})(tt.handler))
+			defer ts.Close()
+			resp, err := ts.Client().Get(ts.URL)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+			assert.Equal(t, "Internal Server Error\n", string(body))
+		})
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(b []byte) (int, error) { return f(b) }
+
 func TestWrap(t *testing.T) {
 	handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		t.Logf("%s", r.URL.String())
