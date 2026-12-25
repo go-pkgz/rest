@@ -910,6 +910,41 @@ func TestLogger_TraceIDOnOneLine(t *testing.T) {
 	assert.True(t, strings.HasSuffix(s, " - id forged record  end"), s)
 }
 
+func TestLogger_ClientTextOnOneLine(t *testing.T) {
+	const raw, clean = "x\u2028y\u2029z\u0085end", "x y z end"
+	user := UserFn(func(*http.Request) (string, error) { return "user-" + raw, nil })
+	subj := SubjFn(func(*http.Request) (string, error) { return "subj-" + raw, nil })
+
+	tests := []struct {
+		name string
+		opts []Option
+		want []string
+	}{
+		{"default", []Option{user, subj}, []string{
+			`"method-` + clean + `" - / - host-` + clean + " - ", " - user-" + clean + " - subj-" + clean}},
+		{"prefix", []Option{user, subj, Prefix("REST")}, []string{
+			"REST method-" + clean + " - / - host-" + clean + " - ", " - user-" + clean + " - subj-" + clean}},
+		{"apache", []Option{user, ApacheCombined}, []string{
+			" - user-" + clean + " [", `"method-` + clean + " / ", `"referer-` + clean + `" "agent-` + clean + `"`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lb := &mockLgr{}
+			r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+			r.Method, r.Host = "method-"+raw, "host-"+raw
+			r.Header.Set("Referer", "referer-"+raw)
+			r.Header.Set("User-Agent", "agent-"+raw)
+			New(append(tt.opts, Log(lb))...).Handler(http.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), r)
+
+			s := lb.buf.String()
+			assert.False(t, strings.ContainsAny(s, "\u2028\u2029\u0085"), "%q", s)
+			for _, want := range tt.want {
+				assert.Contains(t, s, want)
+			}
+		})
+	}
+}
+
 // plainWriter hides every optional interface of the writer it wraps
 type plainWriter struct{ w http.ResponseWriter }
 

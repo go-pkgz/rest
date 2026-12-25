@@ -141,14 +141,14 @@ func (l *Middleware) Handler(next http.Handler) http.Handler {
 			p := &logParts{
 				duration:   t2.Sub(t1),
 				rawURL:     rawurl,
-				method:     r.Method,
-				host:       server,
+				method:     lineBreaks.Replace(r.Method),
+				host:       lineBreaks.Replace(server),
 				traceID:    traceID,
 				remoteIP:   remoteIP,
 				statusCode: ww.status,
 				respSize:   ww.size,
 				prefix:     l.prefix,
-				user:       user,
+				user:       lineBreaks.Replace(user),
 				body:       body,
 			}
 
@@ -190,7 +190,7 @@ func (l *Middleware) formatDefault(r *http.Request, p *logParts) string {
 	if l.subjFn != nil {
 		if subj, err := l.subjFn(r); err == nil {
 			_, _ = bld.WriteString(" - ")
-			_, _ = bld.WriteString(subj)
+			_, _ = bld.WriteString(lineBreaks.Replace(subj))
 		}
 	}
 
@@ -232,9 +232,9 @@ func (l *Middleware) formatApacheCombined(r *http.Request, p *logParts) string {
 	bld.WriteString(strconv.Itoa(p.respSize))
 
 	bld.WriteString(` "`)
-	bld.WriteString(urlmask.Text(r.Header.Get("Referer")))
+	bld.WriteString(lineBreaks.Replace(urlmask.Text(r.Header.Get("Referer"))))
 	bld.WriteString(`" "`)
-	bld.WriteString(r.Header.Get("User-Agent"))
+	bld.WriteString(lineBreaks.Replace(r.Header.Get("User-Agent")))
 	bld.WriteString(`"`)
 	return bld.String()
 }
