@@ -38,13 +38,11 @@ var gzPool = sync.Pool{
 type gzipResponseWriter struct {
 	http.ResponseWriter
 
-	gzCts       []string
-	gz          *gzip.Writer
-	status      int
-	statusSet   bool
-	decided     bool
-	wroteHeader bool
-	hijacked    bool
+	gzCts     []string
+	gz        *gzip.Writer
+	status    int  // the first final status, 0 until WriteHeader or commit sets it
+	committed bool // the compression decision is made and the header is sent
+	hijacked  bool
 }
 
 func (w *gzipResponseWriter) WriteHeader(status int) {
@@ -54,23 +52,21 @@ func (w *gzipResponseWriter) WriteHeader(status int) {
 		w.ResponseWriter.WriteHeader(status)
 		return
 	}
-	if w.statusSet {
+	if w.status != 0 {
 		return // net/http keeps the first final status, so later calls are ignored here too
 	}
-	w.statusSet = true
 	w.status = status
 
 	// with a content type in hand the decision can be made right away, otherwise it waits for the
 	// first Write so the body can be sniffed. 101 cannot wait: the upgrade sequence carries no body
 	// and usually no content type, and the Hijack that follows would leave the status unsent
 	if ctype := w.Header().Get("Content-Type"); ctype != "" || status == http.StatusSwitchingProtocols {
-		w.decide(ctype)
-		w.commit()
+		w.commit(ctype)
 	}
 }
 
 func (w *gzipResponseWriter) Write(b []byte) (int, error) {
-	if !w.decided {
+	if !w.committed {
 		ctype := w.Header().Get("Content-Type")
 		// net/http suppresses sniffing for an already encoded body, guessing a type from
 		// compressed bytes would only mislabel it
@@ -78,10 +74,7 @@ func (w *gzipResponseWriter) Write(b []byte) (int, error) {
 			ctype = http.DetectContentType(b)
 			w.Header().Set("Content-Type", ctype)
 		}
-		w.decide(ctype)
-	}
-	if !w.wroteHeader {
-		w.commit()
+		w.commit(ctype)
 	}
 	if w.gz != nil {
 		return w.gz.Write(b)
@@ -89,10 +82,19 @@ func (w *gzipResponseWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// decide turns compression on if the response content type is one of the configured types
-func (w *gzipResponseWriter) decide(ctype string) {
-	w.decided = true
+// commit turns compression on if the response content type is one of the configured types, and sends the header.
+// The two go together: the decision changes the header, and nothing may be decided once the header has left
+func (w *gzipResponseWriter) commit(ctype string) {
+	w.committed = true
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	w.decide(ctype)
+	w.ResponseWriter.WriteHeader(w.status)
+}
 
+// decide sets up the compressor and the headers that go with it when the response is to be compressed
+func (w *gzipResponseWriter) decide(ctype string) {
 	switch w.status {
 	case http.StatusSwitchingProtocols, http.StatusNoContent, http.StatusResetContent, http.StatusNotModified:
 		return // these carry no body to compress
@@ -117,14 +119,6 @@ func (w *gzipResponseWriter) decide(ctype string) {
 	}
 }
 
-func (w *gzipResponseWriter) commit() {
-	w.wroteHeader = true
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	w.ResponseWriter.WriteHeader(w.status)
-}
-
 // close finishes the gzip stream and makes sure the status reaches the client even if the handler
 // wrote no body at all. finished reports whether the handler returned normally: when it panicked
 // instead, an uncommitted response is left alone so a recoverer upstream can still make it a 500.
@@ -132,13 +126,8 @@ func (w *gzipResponseWriter) close(finished bool) {
 	if w.hijacked {
 		return // the handler owns the connection now, nothing may be written to it
 	}
-	if w.wroteHeader || finished {
-		if !w.decided {
-			w.decide(w.Header().Get("Content-Type"))
-		}
-		if !w.wroteHeader {
-			w.commit()
-		}
+	if finished && !w.committed {
+		w.commit(w.Header().Get("Content-Type"))
 	}
 	if w.gz == nil {
 		return
@@ -155,11 +144,8 @@ func (w *gzipResponseWriter) flush() {
 	}
 	// decide before the headers leave, otherwise a later write could be compressed after the client
 	// was already told the body is identity
-	if !w.decided {
-		w.decide(w.Header().Get("Content-Type"))
-	}
-	if !w.wroteHeader {
-		w.commit()
+	if !w.committed {
+		w.commit(w.Header().Get("Content-Type"))
 	}
 	if w.gz != nil {
 		_ = w.gz.Flush()

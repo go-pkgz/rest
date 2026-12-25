@@ -580,6 +580,45 @@ func TestGzipFirstStatusWins(t *testing.T) {
 	assert.Equal(t, http.StatusTeapot, rec.Code)
 }
 
+// a status set after the body has started is ignored, as net/http does, and must not start compression in the middle
+func TestGzipWriteHeaderAfterBodyStarted(t *testing.T) {
+	tbl := []struct {
+		name, body string
+		handler    http.HandlerFunc
+	}{
+		{name: "after write", body: "PNGDATAboom\n", handler: func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "image/png")
+			_, err := w.Write([]byte("PNGDATA"))
+			assert.NoError(t, err)
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}},
+		{name: "after flush", body: "hello", handler: func(w http.ResponseWriter, _ *http.Request) {
+			assert.NoError(t, http.NewResponseController(w).Flush())
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, err := w.Write([]byte("hello"))
+			assert.NoError(t, err)
+		}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(Gzip()(tt.handler))
+			defer ts.Close()
+			req, err := http.NewRequest(http.MethodGet, ts.URL, http.NoBody)
+			require.NoError(t, err)
+			req.Header.Set("Accept-Encoding", "gzip")
+			resp, err := ts.Client().Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Empty(t, resp.Header.Get("Content-Encoding"))
+			assert.Equal(t, tt.body, string(body))
+		})
+	}
+}
+
 func TestGzipInterimResponse(t *testing.T) {
 	body := strings.Repeat("after early hints. ", 40)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
