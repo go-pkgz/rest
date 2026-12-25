@@ -150,9 +150,7 @@ func (w *gzipResponseWriter) flush() {
 	if w.gz != nil {
 		_ = w.gz.Flush()
 	}
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 // hijack passes through to the underlying writer for protocol upgrades
@@ -205,7 +203,7 @@ func (w gzipFlushHijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) { retur
 
 // wrapGzipWriter picks the variant matching the capabilities of the writer underneath
 func wrapGzipWriter(gw *gzipResponseWriter) http.ResponseWriter {
-	_, isFlusher := gw.ResponseWriter.(http.Flusher)
+	isFlusher := canFlush(gw.ResponseWriter)
 	_, isHijacker := gw.ResponseWriter.(http.Hijacker)
 
 	switch {
@@ -217,6 +215,22 @@ func wrapGzipWriter(gw *gzipResponseWriter) http.ResponseWriter {
 		return gzipHijacker{gw}
 	}
 	return gw
+}
+
+// canFlush reports whether w, or a writer it unwraps to, can flush. http.ResponseController looks for one in the
+// same way, so without Flush here it would go around the compressor and send the header before the decision
+func canFlush(w http.ResponseWriter) bool {
+	for {
+		if _, ok := w.(http.Flusher); ok {
+			return true
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			_, ok = w.(interface{ FlushError() error })
+			return ok
+		}
+		w = u.Unwrap()
+	}
 }
 
 // Unwrap exposes the underlying writer to http.ResponseController

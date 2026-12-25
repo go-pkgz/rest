@@ -619,6 +619,54 @@ func TestGzipWriteHeaderAfterBodyStarted(t *testing.T) {
 	}
 }
 
+// a middleware that offers only Unwrap, as net/http suggests, must not let a flush go around the compressor
+func TestGzipFlushWithResponseController(t *testing.T) {
+	unwrapOnly := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { next.ServeHTTP(unwrapWriter{w}, r) })
+	}
+	tbl := []struct {
+		name   string
+		wrap   func(http.Handler) http.Handler
+		err    error
+		status int // the status set after the flush counts only if nothing was flushed
+	}{
+		{name: "plain server writer", wrap: func(h http.Handler) http.Handler { return h }, status: http.StatusOK},
+		{name: "writer with Unwrap only", wrap: unwrapOnly, status: http.StatusOK},
+		{name: "Timeout can't flush", wrap: Timeout(time.Minute), err: http.ErrNotSupported, status: http.StatusTeapot},
+		{name: "another Gzip under Timeout", wrap: func(h http.Handler) http.Handler { return Timeout(time.Minute)(Gzip()(h)) },
+			err: http.ErrNotSupported, status: http.StatusTeapot},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(tt.wrap(Gzip()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/plain")
+				assert.ErrorIs(t, http.NewResponseController(w).Flush(), tt.err)
+				w.WriteHeader(http.StatusTeapot)
+				_, err := w.Write([]byte("hello"))
+				assert.NoError(t, err)
+			}))))
+			defer ts.Close()
+			req, err := http.NewRequest(http.MethodGet, ts.URL, http.NoBody)
+			require.NoError(t, err)
+			req.Header.Set("Accept-Encoding", "gzip")
+			resp, err := ts.Client().Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			assert.Equal(t, tt.status, resp.StatusCode)
+			assert.Equal(t, "gzip", resp.Header.Get("Content-Encoding"))
+			gz, err := gzip.NewReader(resp.Body)
+			require.NoError(t, err)
+			body, err := io.ReadAll(gz)
+			require.NoError(t, err)
+			assert.Equal(t, "hello", string(body))
+		})
+	}
+}
+
+type unwrapWriter struct{ http.ResponseWriter }
+
+func (w unwrapWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func TestGzipInterimResponse(t *testing.T) {
 	body := strings.Repeat("after early hints. ", 40)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
