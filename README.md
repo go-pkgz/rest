@@ -108,7 +108,7 @@ router.Use(l.Handler)
 
 Options:
 - `Log(backend)` - sets the `logger.Backend` (anything with `Logf(format string, args ...any)`), the standard `log` package by default
-- `Prefix(prefix)` - text at the start of every line, empty by default
+- `Prefix(prefix)` - text at the start of every line, empty by default. Without it, the default format puts methods other than `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `CONNECT` and `OPTIONS` in quotes, so a logger that reads the level from the start of the line can't take one for a level
 - `WithBody` - logs the request body
 - `MaxBodySize(n)` - the logged part of the body, 1024 bytes by default
 - `IPfn(fn)` - transforms the remote IP, i.e. `logger.AnonymizeIP`
