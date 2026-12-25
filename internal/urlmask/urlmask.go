@@ -1,4 +1,4 @@
-// Package urlmask prints request URLs for the log with the secret query values hidden. The logger package
+// Package urlmask prints URLs for the log with the secret query values hidden. The logger package
 // and rest share it, as logger can't import rest because rest imports it.
 package urlmask
 
@@ -17,6 +17,18 @@ func String(u *url.URL) string {
 	masked := *u // shallow copy
 	masked.RawQuery = sanitizeQuery(u.RawQuery)
 	return masked.String()
+}
+
+// Text is String for a URL that is already text, such as a Referer header. It hides the values in a query inside
+// the fragment too and leaves everything outside the queries as it is.
+func Text(rawURL string) string {
+	parts := strings.Split(rawURL, "#")
+	for i, part := range parts {
+		if base, query, found := strings.Cut(part, "?"); found {
+			parts[i] = base + "?" + sanitizeQuery(query)
+		}
+	}
+	return strings.Join(parts, "#")
 }
 
 // sanitizeQuery hides query values for keysToHide. A query with nothing to hide stays as it is. Otherwise the params

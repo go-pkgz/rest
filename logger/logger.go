@@ -219,7 +219,7 @@ func (l *Middleware) formatApacheCombined(r *http.Request, p *logParts) string {
 	bld.WriteString(strconv.Itoa(p.respSize))
 
 	bld.WriteString(` "`)
-	bld.WriteString(r.Header.Get("Referer"))
+	bld.WriteString(urlmask.Text(r.Header.Get("Referer")))
 	bld.WriteString(`" "`)
 	bld.WriteString(r.Header.Get("User-Agent"))
 	bld.WriteString(`"`)
