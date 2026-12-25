@@ -240,7 +240,7 @@ func TestTimeoutWriter_Reset(t *testing.T) {
 	})
 }
 
-// net/http panics on an invalid status only when it sends the response, outside the goroutine of the handler
+// Timeout only stored an invalid status, so net/http panicked on it after the handler and Recoverer had returned
 func TestTimeout_InvalidStatus(t *testing.T) {
 	tbl := []struct {
 		name     string

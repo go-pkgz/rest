@@ -126,6 +126,14 @@ func (tw *timeoutWriter) WriteHeader(code int) {
 	tw.setHeaderLocked(code)
 }
 
+// hasStatus tells whether the buffered response has a status. A write sets it too, and so does an informational
+// status such as 103.
+func (tw *timeoutWriter) hasStatus() bool {
+	tw.mu.Lock()
+	defer tw.mu.Unlock()
+	return tw.wroteHeader
+}
+
 // reset drops the buffered response and puts header in place of its headers, as http.Error would keep a
 // Content-Encoding that doesn't fit its text. It returns false when the response is timed out or canceled, and
 // nothing can replace it.
