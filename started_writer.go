@@ -9,7 +9,7 @@ import (
 )
 
 // startedWriter records that the response has started and its status can't be replaced, which net/http
-// has no way to ask. The handler gets it through wrapStartedWriter.
+// has no way to ask.
 type startedWriter struct {
 	http.ResponseWriter
 	started bool
@@ -58,7 +58,7 @@ func (w *startedWriter) FlushError() error {
 // Unwrap exposes the underlying writer to http.ResponseController
 func (w *startedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// as in Gzip, a handler must find Flush and Hijack only when the writer beneath has them
+// a handler must find Flush and Hijack only when the writer beneath has them
 type startedFlusher struct{ *startedWriter }
 
 func (w startedFlusher) Flush() { _ = w.FlushError() }
@@ -77,7 +77,6 @@ func (w startedFlushHijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return w.ResponseWriter.(http.Hijacker).Hijack()
 }
 
-// wrapStartedWriter picks the variant matching the capabilities of the writer underneath
 func wrapStartedWriter(sw *startedWriter) http.ResponseWriter {
 	_, isFlusher := sw.ResponseWriter.(http.Flusher)
 	_, isHijacker := sw.ResponseWriter.(http.Hijacker)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -230,11 +231,41 @@ func TestMiddleware_RecovererStartedResponse(t *testing.T) {
 			}
 			require.ErrorIs(t, err, tt.err, "the client must see that the response is cut off")
 			assert.Equal(t, tt.body, string(body))
-			ts.Close() // waits for the handler, which logs after the client got the partial body
+			ts.Close()
 			assert.Contains(t, l.buf.String(), "request panic for /failed from")
 			assert.Contains(t, l.buf.String(), "oh my!")
 		})
 	}
+}
+
+// over HTTP/1 net/http removes the uploaded files only when the handler returns, so an abort left them on disk
+func TestMiddleware_RecovererRemovesUploadedFiles(t *testing.T) {
+	var upload *multipart.FileHeader
+	ts := httptest.NewServer(Recoverer(&mockLgr{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, r.ParseMultipartForm(1))
+		upload = r.MultipartForm.File["file"][0]
+		_, err := w.Write([]byte("partial"))
+		assert.NoError(t, err)
+		panic("oh my!")
+	})))
+	defer ts.Close()
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, err := mw.CreateFormFile("file", "test.txt")
+	require.NoError(t, err)
+	_, err = part.Write(bytes.Repeat([]byte("x"), 1000))
+	require.NoError(t, err)
+	require.NoError(t, mw.Close())
+
+	resp, err := ts.Client().Post(ts.URL, mw.FormDataContentType(), &body)
+	if err == nil {
+		resp.Body.Close()
+	}
+	require.ErrorIs(t, err, io.EOF)
+	ts.Close()
+	_, err = upload.Open()
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestMiddleware_RecovererResponseNotStarted(t *testing.T) {
