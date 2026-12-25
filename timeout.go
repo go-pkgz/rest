@@ -124,6 +124,20 @@ func (tw *timeoutWriter) WriteHeader(code int) {
 	tw.setHeaderLocked(code)
 }
 
+// reset drops the buffered response with its headers, as http.Error would keep a Content-Encoding that doesn't
+// fit its text. It returns false when the response is timed out or canceled, and nothing can replace it.
+func (tw *timeoutWriter) reset() bool {
+	tw.mu.Lock()
+	defer tw.mu.Unlock()
+	if tw.err != nil {
+		return false
+	}
+	clear(tw.h)
+	tw.wbuf.Reset()
+	tw.wroteHeader = false
+	return true
+}
+
 func (tw *timeoutWriter) setHeaderLocked(code int) {
 	if tw.err != nil || tw.wroteHeader {
 		return

@@ -238,34 +238,97 @@ func TestMiddleware_RecovererStartedResponse(t *testing.T) {
 	}
 }
 
-// over HTTP/1 net/http removes the uploaded files only when the handler returns, so an abort left them on disk
-func TestMiddleware_RecovererRemovesUploadedFiles(t *testing.T) {
-	var upload *multipart.FileHeader
-	ts := httptest.NewServer(Recoverer(&mockLgr{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.NoError(t, r.ParseMultipartForm(1))
-		upload = r.MultipartForm.File["file"][0]
+// a write that only Timeout had buffered counted as a started response, and the client got a dropped connection
+func TestMiddleware_RecovererInsideTimeout(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Handler", "value")
+		w.WriteHeader(http.StatusCreated)
 		_, err := w.Write([]byte("partial"))
 		assert.NoError(t, err)
 		panic("oh my!")
-	})))
-	defer ts.Close()
+	})
+	direct := func(h http.Handler) http.Handler { return h }
 
-	var body bytes.Buffer
-	mw := multipart.NewWriter(&body)
-	part, err := mw.CreateFormFile("file", "test.txt")
-	require.NoError(t, err)
-	_, err = part.Write(bytes.Repeat([]byte("x"), 1000))
-	require.NoError(t, err)
-	require.NoError(t, mw.Close())
-
-	resp, err := ts.Client().Post(ts.URL, mw.FormDataContentType(), &body)
-	if err == nil {
-		resp.Body.Close()
+	tbl := []struct {
+		name            string
+		between, inside func(http.Handler) http.Handler
+		aborted         bool
+	}{
+		{name: "directly inside", between: direct, inside: direct},
+		{name: "gzip inside recoverer", between: direct, inside: Gzip()},
+		{name: "another writer between", between: Gzip(), inside: direct, aborted: true},
 	}
-	require.ErrorIs(t, err, io.EOF)
-	ts.Close()
-	_, err = upload.Open()
-	require.ErrorIs(t, err, os.ErrNotExist)
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			l, reqLog := &mockLgr{}, &mockLgr{}
+			ts := httptest.NewServer(Wrap(handler, logger.New(logger.Log(reqLog)).Handler, Timeout(time.Minute), tt.between,
+				Recoverer(l), tt.inside))
+			defer ts.Close()
+
+			var body []byte
+			resp, err := ts.Client().Get(ts.URL + "/failed")
+			if err == nil {
+				defer resp.Body.Close()
+				body, err = io.ReadAll(resp.Body)
+			}
+			ts.Close()
+			assert.Contains(t, l.buf.String(), "request panic for /failed from")
+			if tt.aborted {
+				require.ErrorIs(t, err, io.EOF)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+			assert.Equal(t, "Internal Server Error\n", string(body))
+			assert.Empty(t, resp.Header.Get("X-Handler"))
+			assert.Contains(t, reqLog.buf.String(), " - 500 (")
+		})
+	}
+}
+
+// over HTTP/1 net/http removes the uploaded files only when the handler returns, so an abort left them on disk
+func TestMiddleware_RecovererRemovesUploadedFiles(t *testing.T) {
+	upload := func(t *testing.T, mws ...func(http.Handler) http.Handler) (status int, err error) {
+		t.Helper()
+		var file *multipart.FileHeader
+		ts := httptest.NewServer(Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.NoError(t, r.ParseMultipartForm(1))
+			file = r.MultipartForm.File["file"][0]
+			_, wErr := w.Write([]byte("partial"))
+			assert.NoError(t, wErr)
+			panic("oh my!")
+		}), mws...))
+		defer ts.Close()
+
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		part, err := mw.CreateFormFile("file", "test.txt")
+		require.NoError(t, err)
+		_, err = part.Write(bytes.Repeat([]byte("x"), 1000))
+		require.NoError(t, err)
+		require.NoError(t, mw.Close())
+
+		resp, err := ts.Client().Post(ts.URL, mw.FormDataContentType(), &body)
+		if err == nil {
+			status = resp.StatusCode
+			resp.Body.Close()
+		}
+		ts.Close()
+		_, openErr := file.Open()
+		require.ErrorIs(t, openErr, os.ErrNotExist)
+		return status, err
+	}
+
+	t.Run("aborted response", func(t *testing.T) {
+		_, err := upload(t, Recoverer(&mockLgr{}))
+		require.ErrorIs(t, err, io.EOF)
+	})
+
+	t.Run("response buffered by timeout", func(t *testing.T) {
+		status, err := upload(t, Timeout(time.Minute), Recoverer(&mockLgr{}))
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusInternalServerError, status)
+	})
 }
 
 func TestMiddleware_RecovererResponseNotStarted(t *testing.T) {
