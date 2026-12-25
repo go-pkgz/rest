@@ -50,6 +50,7 @@ CSRF protection has **two implementations behind one identical public API**, sel
 ## Conventions
 
 - **One test file per source file**: `foo.go` → `foo_test.go` only. Table-driven with testify. Note `depricattion.go`/`depricattion_test.go` is misspelled but is the real filename — don't "fix" it without intent, it's the established path.
+- Client text in a log line goes through `lineBreaks` (`logger`) or `errLineBreaks` (`rest`). The request log and `Recoverer` apply it to each field, as the prefix and the panic value can have line breaks on purpose; `errDetailsMsg` applies it to its whole line.
 - After changing or adding a middleware/helper, update `README.md` — it documents every middleware and helper and is the primary user-facing doc.
 - Lint config (`.golangci.yml`) is strict (`govet enable-all`, revive, gocritic with performance/style/experimental). `modernize` is enabled — prefer `any` over `interface{}`, `slices`/`maps` stdlib, etc.
 - `errDetailsMsg` reads `runtime.Caller(2)` for its `[caused by file:line func]` suffix, so a test that checks the suffix must call it through a closure that the test function calls directly (as `TestErrorDetailsMsg` does). A direct call, including one from a `t.Run` subtest function, makes frame 2 `testing.tRunner`, so the suffix names it instead of the test.
