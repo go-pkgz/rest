@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -178,6 +179,20 @@ func TestFileServer_Custom404(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "testdata/xyz.js", string(msg))
 	}
+}
+
+func TestFileServer_Custom404ReadFails(t *testing.T) {
+	_, err := NewFileServer("/static", "./testdata/root", FsOptCustom404(iotest.ErrReader(errors.New("oh my"))))
+	require.EqualError(t, err, "oh my")
+}
+
+func TestFileServerWithListing_Custom404NotUsed(t *testing.T) {
+	fh, err := NewFileServer("/static", "./testdata/root", FsOptListing, FsOptCustom404(strings.NewReader("custom 404")))
+	require.NoError(t, err)
+	rr := httptest.NewRecorder()
+	fh.ServeHTTP(rr, httptest.NewRequest("GET", "/static/no-such-thing.html", http.NoBody))
+	assert.Equal(t, http.StatusNotFound, rr.Code)
+	assert.Equal(t, "404 page not found\n", rr.Body.String())
 }
 
 func TestFileServerSPA(t *testing.T) {
