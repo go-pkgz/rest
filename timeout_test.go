@@ -224,8 +224,8 @@ func TestTimeoutWriter_Reset(t *testing.T) {
 		_, err := tw.Write([]byte("partial"))
 		require.NoError(t, err)
 
-		assert.True(t, tw.reset())
-		assert.Empty(t, tw.Header())
+		assert.True(t, tw.reset(http.Header{"Vary": {"Origin"}}))
+		assert.Equal(t, http.Header{"Vary": {"Origin"}}, tw.Header())
 		tw.WriteHeader(http.StatusInternalServerError)
 		_, err = tw.Write([]byte("error"))
 		require.NoError(t, err)
@@ -235,6 +235,6 @@ func TestTimeoutWriter_Reset(t *testing.T) {
 
 	t.Run("refused after the timeout", func(t *testing.T) {
 		tw := &timeoutWriter{h: http.Header{}, err: http.ErrHandlerTimeout}
-		assert.False(t, tw.reset())
+		assert.False(t, tw.reset(http.Header{}))
 	})
 }

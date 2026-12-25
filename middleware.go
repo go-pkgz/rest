@@ -99,13 +99,18 @@ func Health(path string, checkers ...func(ctx context.Context) (name string, err
 
 // Recoverer is a middleware that recovers from panics, logs the panic and returns a HTTP 500 status if possible.
 // Once the response has started it panics with http.ErrAbortHandler instead, so the server cuts the response off.
-// Directly inside Timeout it drops the buffered response and still returns the 500.
+// Directly inside Timeout it drops the buffered response and still returns the 500, until the deadline.
 // http.ErrAbortHandler is passed through untouched, as net/http relies on it reaching the server to abort
 // the response and close the connection.
 func Recoverer(l logger.Backend) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
 			sw := &startedWriter{ResponseWriter: w}
+			tw, buffered := w.(*timeoutWriter)
+			var outerHeader http.Header
+			if buffered {
+				outerHeader = tw.Header().Clone()
+			}
 			defer func() {
 				if rvr := recover(); rvr != nil {
 					if rvr == http.ErrAbortHandler {
@@ -117,7 +122,7 @@ func Recoverer(l logger.Backend) func(http.Handler) http.Handler {
 						if r.MultipartForm != nil {
 							_ = r.MultipartForm.RemoveAll() // over HTTP/1 net/http does it only for a handler that returns
 						}
-						if tw, ok := w.(*timeoutWriter); !ok || !tw.reset() {
+						if !buffered || !tw.reset(outerHeader) {
 							panic(http.ErrAbortHandler)
 						}
 					}

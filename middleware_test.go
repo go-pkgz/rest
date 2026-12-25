@@ -252,9 +252,11 @@ func TestMiddleware_RecovererInsideTimeout(t *testing.T) {
 	tbl := []struct {
 		name            string
 		between, inside func(http.Handler) http.Handler
+		appName         string
 		aborted         bool
 	}{
 		{name: "directly inside", between: direct, inside: direct},
+		{name: "headers only between", between: AppInfo("app", "author", "1.0"), inside: direct, appName: "app"},
 		{name: "gzip inside recoverer", between: direct, inside: Gzip()},
 		{name: "another writer between", between: Gzip(), inside: direct, aborted: true},
 	}
@@ -281,6 +283,7 @@ func TestMiddleware_RecovererInsideTimeout(t *testing.T) {
 			assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 			assert.Equal(t, "Internal Server Error\n", string(body))
 			assert.Empty(t, resp.Header.Get("X-Handler"))
+			assert.Equal(t, tt.appName, resp.Header.Get("App-Name"))
 			assert.Contains(t, reqLog.buf.String(), " - 500 (")
 		})
 	}

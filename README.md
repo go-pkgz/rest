@@ -43,8 +43,9 @@ handler := rest.Wrap(mux,
 What the order decides:
 
 - `RealIP` or `RealIPWithTrustedProxies` goes outside everything that reads the client address, such as the logger and `OnlyFrom`.
-- The logger goes outside `Timeout` and `Recoverer`, so it logs 504 for a request that timed out, and 500 for a panic, unless a
-  part of the response was already sent. Inside them it logs the status the handler had set by then, 200 if none.
+- The logger goes outside `Timeout` and `Recoverer`, so it logs 504 for a request that timed out, and 500 for a panic that
+  `Recoverer` answers. When `Recoverer` cuts a started response off, the log has the status set by then. Inside them it logs the status
+  the handler had set by then, 200 if none.
 - `Recoverer` goes inside `Timeout`, which runs the handler in a goroutine of its own. Outside, it logs a stack trace that does not name
   the function that panicked, and logs nothing for a panic after the deadline. `Gzip` and other middlewares that wrap the response writer
   don't go between the two: a panic after the handler's first write would then drop the connection in place of a 500.
@@ -185,8 +186,8 @@ test that calls the handler directly, without a server, sees that panic. To know
 exposes that writer to `http.ResponseController` through `Unwrap`. `http.Pusher` and `http.CloseNotifier` are not
 available through it.
 
-Directly inside `Timeout` nothing is sent before the handler returns, so `Recoverer` drops the buffered response with its
-headers and returns the 500 after a write too.
+Directly inside `Timeout` nothing is sent until the handler returns or the deadline passes. Until then `Recoverer` drops
+what the handler wrote, with all headers set inside `Recoverer`, and returns the 500 after a write too.
 
 `http.ErrAbortHandler` is re-panicked untouched and neither logged nor turned into a 500, as `net/http`
 relies on the sentinel reaching the server to abort the response and close the connection.
@@ -380,7 +381,8 @@ handler := rest.Wrap(router, rest.Timeout(5*time.Second))
 ```
 
 With chi, wrap the whole router as above and don't pass `Timeout` to its `Use`: chi reuses the routing context of a request once the
-504 is sent, so a handler that still runs can get the `chi.URLParam` of another request.
+504 is sent, so a handler that still runs can get the `chi.URLParam` of another request. The logger, `Gzip` and others that belong outside
+`Timeout` then move from `Use` to the same `rest.Wrap`, before `Timeout`.
 
 ### CORS middleware
 
