@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestTimeout(t *testing.T) {
@@ -213,5 +214,27 @@ func TestTimeout(t *testing.T) {
 
 		assert.ErrorIs(t, writeErr, context.Canceled, "a write after parent cancellation must return the context error")
 		assert.NotErrorIs(t, writeErr, http.ErrHandlerTimeout, "cancellation must not be reported as a handler timeout")
+	})
+}
+
+func TestTimeoutWriter_Reset(t *testing.T) {
+	t.Run("drops the buffered response", func(t *testing.T) {
+		tw := &timeoutWriter{h: http.Header{"Content-Encoding": {"gzip"}}}
+		tw.WriteHeader(http.StatusCreated)
+		_, err := tw.Write([]byte("partial"))
+		require.NoError(t, err)
+
+		assert.True(t, tw.reset(http.Header{"Vary": {"Origin"}}))
+		assert.Equal(t, http.Header{"Vary": {"Origin"}}, tw.Header())
+		tw.WriteHeader(http.StatusInternalServerError)
+		_, err = tw.Write([]byte("error"))
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusInternalServerError, tw.code)
+		assert.Equal(t, "error", tw.wbuf.String())
+	})
+
+	t.Run("refused after the timeout", func(t *testing.T) {
+		tw := &timeoutWriter{h: http.Header{}, err: http.ErrHandlerTimeout}
+		assert.False(t, tw.reset(http.Header{}))
 	})
 }

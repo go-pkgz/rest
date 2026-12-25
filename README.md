@@ -20,7 +20,7 @@
 | Applying another middleware on a condition | [Maybe](#maybe-middleware) |
 
 Every middleware is a `func(http.Handler) http.Handler` or returns one, so it works with `net/http` alone, through `rest.Wrap`, and with
-the `Use` method of routers such as chi. `Profiler` returns a handler to mount. The JSON, error and file server functions are under [Helpers](#helpers).
+the `Use` method of routers such as chi, except that [Timeout](#timeout-middleware) has to go around a whole chi router. `Profiler` returns a handler to mount. The JSON, error and file server functions are under [Helpers](#helpers).
 
 ### Order of middlewares
 
@@ -43,10 +43,12 @@ handler := rest.Wrap(mux,
 What the order decides:
 
 - `RealIP` or `RealIPWithTrustedProxies` goes outside everything that reads the client address, such as the logger and `OnlyFrom`.
-- The logger goes outside `Timeout` and `Recoverer`, so it logs 504 for a request that timed out, and 500 for a panic before the
-  handler wrote anything. Inside them it logs the status the handler had set by then, 200 if none.
+- The logger goes outside `Timeout` and `Recoverer`, so it logs 504 for a request that timed out, and 500 for a panic that
+  `Recoverer` answers. When `Recoverer` cuts a started response off, the log has the status set by then. Inside them it logs the status
+  the handler had set by then, 200 if none.
 - `Recoverer` goes inside `Timeout`, which runs the handler in a goroutine of its own. Outside, it logs a stack trace that does not name
-  the function that panicked, and logs nothing for a panic after the deadline.
+  the function that panicked, and logs nothing for a panic after the deadline. `Gzip` and other middlewares that wrap the response writer
+  don't go between the two: a panic after the handler's first write would then drop the connection in place of a 500.
 - `CORS` goes outside authentication: browsers send preflight requests without credentials, so authentication would reject them.
 - `NoCache` and `CacheControl` are not for the same route. With `NoCache` outside, it removes `If-None-Match` from the request, so there
   are no 304 answers, and `CacheControl` replaces its `Cache-Control` header.
@@ -183,6 +185,9 @@ test that calls the handler directly, without a server, sees that panic. To know
 `Recoverer` wraps the response writer. The wrapper offers `Flush` and `Hijack` only when the writer beneath it does, and
 exposes that writer to `http.ResponseController` through `Unwrap`. `http.Pusher` and `http.CloseNotifier` are not
 available through it.
+
+Directly inside `Timeout` nothing is sent until the handler returns or the deadline passes. Until then `Recoverer` drops
+what the handler wrote, with all headers set inside `Recoverer`, and returns the 500 after a write too.
 
 `http.ErrAbortHandler` is re-panicked untouched and neither logged nor turned into a 500, as `net/http`
 relies on the sentinel reaching the server to abort the response and close the connection.
@@ -372,8 +377,12 @@ A peer whose address is not an IP, such as nginx in front of a Unix-socket liste
 Timeout bounds a request to the given duration and responds with `StatusGatewayTimeout` (504) at the deadline if the handler has not finished — even for a handler that does not observe the context. The handler runs with a context deadline and its output is buffered; on success the buffered response is written through unchanged, and if the deadline fires first the buffered output is discarded, a 504 is sent, and further writes by the still-running handler return `http.ErrHandlerTimeout`. Because the response is buffered, `http.Flusher` and `http.Hijacker` are not available under `Timeout` (as with `net/http.TimeoutHandler`), so it is not suitable for streaming or connection-hijacking handlers. A non-positive duration disables the middleware (the handler is called directly).
 
 ```go
-router.Use(rest.Timeout(5 * time.Second))
+handler := rest.Wrap(router, rest.Timeout(5*time.Second))
 ```
+
+With chi, wrap the whole router as above and don't pass `Timeout` to its `Use`: chi reuses the routing context of a request once the
+504 is sent, so a handler that still runs can get the `chi.URLParam` of another request. The logger, `Gzip` and others that belong outside
+`Timeout` then move from `Use` to the same `rest.Wrap`, before `Timeout`.
 
 ### CORS middleware
 
