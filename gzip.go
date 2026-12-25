@@ -52,8 +52,15 @@ func (w *gzipResponseWriter) WriteHeader(status int) {
 		w.ResponseWriter.WriteHeader(status)
 		return
 	}
-	if w.status != 0 {
+	if w.status != 0 || w.committed {
 		return // net/http keeps the first final status, so later calls are ignored here too
+	}
+	if status < 100 || status > 999 {
+		// net/http panics on it, so it goes first, before the status is kept or compression starts. A writer that
+		// returns, as the one of Timeout, has taken it as the final status
+		w.ResponseWriter.WriteHeader(status)
+		w.committed = true
+		return
 	}
 	w.status = status
 
@@ -225,8 +232,9 @@ func wrapGzipWriter(gw *gzipResponseWriter) http.ResponseWriter {
 	return gw
 }
 
-// canFlush reports whether w, or a writer it unwraps to, can flush. http.ResponseController looks for one in the
-// same way, so without Flush here it would go around the compressor and send the header before the decision
+// canFlush reports whether w, or a writer it unwraps to, can flush. http.ResponseController also looks through Unwrap,
+// so without Flush here it would go around the compressor and send the header before the decision. Unlike there,
+// FlushError counts only on the last writer: startedWriter has it even when nothing beneath can flush
 func canFlush(w http.ResponseWriter) bool {
 	for {
 		if _, ok := w.(http.Flusher); ok {

@@ -580,6 +580,47 @@ func TestGzipFirstStatusWins(t *testing.T) {
 	assert.Equal(t, http.StatusTeapot, rec.Code)
 }
 
+// an invalid status went out as 200, or cut the connection once the compressor was set up
+func TestGzipInvalidStatus(t *testing.T) {
+	direct := func(h http.Handler) http.Handler { return h }
+	tbl := []struct {
+		name, ctype string
+		outside     func(http.Handler) http.Handler
+		statuses    []int
+		want        int
+	}{
+		{name: "zero", outside: direct, statuses: []int{0}, want: http.StatusInternalServerError},
+		{name: "too big, compressible type", ctype: "application/json", outside: direct, statuses: []int{1001},
+			want: http.StatusInternalServerError},
+		{name: "under Timeout, which keeps it", ctype: "application/json", outside: Timeout(time.Minute), statuses: []int{0},
+			want: http.StatusInternalServerError},
+		{name: "under Timeout, before a valid one", ctype: "application/json", outside: Timeout(time.Minute),
+			statuses: []int{0, http.StatusOK}, want: http.StatusInternalServerError},
+		{name: "after a valid one", outside: direct, statuses: []int{http.StatusTeapot, 0}, want: http.StatusTeapot},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(Recoverer(&mockLgr{})(tt.outside(Gzip()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tt.ctype != "" {
+					w.Header().Set("Content-Type", tt.ctype)
+				}
+				for _, status := range tt.statuses {
+					w.WriteHeader(status)
+				}
+			})))))
+			defer ts.Close()
+			req, err := http.NewRequest(http.MethodGet, ts.URL, http.NoBody)
+			require.NoError(t, err)
+			req.Header.Set("Accept-Encoding", "gzip")
+			resp, err := ts.Client().Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			assert.Equal(t, tt.want, resp.StatusCode)
+			assert.Empty(t, resp.Header.Get("Content-Encoding"))
+		})
+	}
+}
+
 // a status set after the body has started is ignored, as net/http does, and must not start compression in the middle
 func TestGzipWriteHeaderAfterBodyStarted(t *testing.T) {
 	tbl := []struct {
@@ -634,6 +675,8 @@ func TestGzipFlushWithResponseController(t *testing.T) {
 		{name: "writer with Unwrap only", wrap: unwrapOnly, status: http.StatusOK},
 		{name: "Timeout can't flush", wrap: Timeout(time.Minute), err: http.ErrNotSupported, status: http.StatusTeapot},
 		{name: "another Gzip under Timeout", wrap: func(h http.Handler) http.Handler { return Timeout(time.Minute)(Gzip()(h)) },
+			err: http.ErrNotSupported, status: http.StatusTeapot},
+		{name: "Recoverer under Timeout", wrap: func(h http.Handler) http.Handler { return Timeout(time.Minute)(Recoverer(&mockLgr{})(h)) },
 			err: http.ErrNotSupported, status: http.StatusTeapot},
 	}
 	for _, tt := range tbl {
