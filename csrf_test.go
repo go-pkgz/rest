@@ -141,7 +141,7 @@ func TestCSRF_TrustedOriginCaseInsensitive(t *testing.T) {
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
 
 	err = protection.Check(req)
-	assert.NoError(t, err, "origin matching should be case-insensitive")
+	assert.NoError(t, err, "trusted origin should be lowercased when added")
 }
 
 func TestCSRF_AddTrustedOriginValidation(t *testing.T) {

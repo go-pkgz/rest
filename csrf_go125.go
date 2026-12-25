@@ -44,7 +44,7 @@ func (c *CrossOriginProtection) AddTrustedOrigin(origin string) error {
 		return fmt.Errorf("origin must not have query or fragment: %s", origin)
 	}
 
-	// normalize to lowercase for consistent case-insensitive matching
+	// browsers send Origin in lowercase, and the stdlib compares it with the trusted origins exactly
 	normalized := strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
 	return c.stdlib.AddTrustedOrigin(normalized)
 }

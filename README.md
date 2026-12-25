@@ -493,10 +493,14 @@ Available options:
 Provides Cross-Site Request Forgery protection using modern browser Fetch metadata headers (`Sec-Fetch-Site`, `Origin`).
 The implementation is chosen by the version of the Go toolchain that builds the program, not by `go.mod`: a Go 1.25 or
 newer toolchain wraps the stdlib's `http.CrossOriginProtection`, an older one uses a custom implementation.
-The two differ in bypass patterns. On Go 1.25+ `AddBypassPattern` takes `http.ServeMux` patterns, such as
+The two differ in bypass patterns and letter case. On Go 1.25+ `AddBypassPattern` takes `http.ServeMux` patterns, such as
 `"POST /hooks/github"` or `"/api/{id}/callback"`, and panics when a pattern conflicts with one added before, as adding
 `"/oauth/"` twice does. Before Go 1.25 only exact paths and prefixes ending in `/`, such as `"/oauth/"`, are matched,
 and a repeated pattern is accepted.
+
+On Go 1.25+ the host part of `Origin` must match the request `Host` exactly for the same-host check to pass. Trusted
+origins must match the full `Origin` exactly. Without `Sec-Fetch-Site`, a case difference between the hosts can therefore
+cause a POST to be rejected. Before Go 1.25 letter case is ignored. `AddTrustedOrigin` lowercases the origin on both.
 
 Basic protection:
 
