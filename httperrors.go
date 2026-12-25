@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/go-pkgz/rest/internal/urlmask"
 	"github.com/go-pkgz/rest/logger"
 )
 
@@ -44,7 +45,7 @@ func SendErrorJSON(w http.ResponseWriter, r *http.Request, l logger.Backend, cod
 
 func errDetailsMsg(r *http.Request, code int, err error, msg string) string {
 
-	q := r.URL.String()
+	q := urlmask.String(r.URL)
 	if qun, e := url.QueryUnescape(q); e == nil {
 		q = qun
 	}

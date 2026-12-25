@@ -1,0 +1,62 @@
+package urlmask
+
+import (
+	"net/url"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestString(t *testing.T) {
+	tbl := []struct {
+		name, in, want string
+	}{
+		{"no query", "https://example.com/a%20b", "https://example.com/a%20b"},
+		{"nothing to hide", "/test?b=1&a=%2A&access_token=abc123", "/test?b=1&a=%2A&access_token=abc123"},
+		{"password", "/test?password=abc123&a=1", "/test?a=1&password=********"},
+		{"passwd", "/test?passwd=abc123&a=1", "/test?a=1&passwd=********"},
+		{"secret", "/test?secret=abc123&a=1", "/test?a=1&secret=********"},
+		{"credentials", "/test?credentials=abc123&a=1", "/test?a=1&credentials=********"},
+		{"token", "/test?token=abc123&a=1", "/test?a=1&token=********"},
+		{"other letter case", "/test?Token=abc123", "/test?Token=********"},
+		{"every value of a repeated parameter", "/test?token=abc123&token=def456", "/test?token=********&token=********"},
+		{"part that can't be parsed", "/test?a=1&token=abc123%2", "/test?a=1"},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			u, err := url.Parse(tt.in)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, String(u))
+			assert.Equal(t, tt.in, u.String(), "the url itself is not changed")
+		})
+	}
+}
+
+func TestSanitizeQuery(t *testing.T) {
+	tbl := []struct {
+		in  string
+		out string
+	}{
+		{"", ""},
+		{"xyz=123", "xyz=123"},
+		{"foo=bar&foo=buzz", "foo=bar&foo=buzz"},
+		{"foo=%2&password=1234", "password=********"},
+		{"xyz=123&seCret=asdfghjk", "seCret=********&xyz=123"},
+		{"xyz=123&secret=asdfghjk&key=val", "key=val&secret=********&xyz=123"},
+		{"xyz=123&secret=asdfghjk&key=val&password=1234", "key=val&password=********&secret=********&xyz=123"},
+		{"xyz=тест&passwoRD=1234", "passwoRD=********&xyz=тест"},
+		{"xyz=тест&password=1234&bar=buzz", "bar=buzz&password=********&xyz=тест"},
+		{"xyz=тест&password=пароль&bar=buzz", "bar=buzz&password=********&xyz=тест"},
+		{"xyz=тест&password=пароль&bar=buzz&q=?sss?ccc", "bar=buzz&password=********&q=?sss?ccc&xyz=тест"},
+	}
+	unesc := func(s string) string {
+		s, _ = url.QueryUnescape(s)
+		return s
+	}
+	for i, tt := range tbl {
+		t.Run(tt.in, func(t *testing.T) {
+			assert.Equal(t, tt.out, unesc(sanitizeQuery(tt.in)), "check #%d, %s", i, tt.in)
+		})
+	}
+}

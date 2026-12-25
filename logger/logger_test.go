@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -596,35 +595,6 @@ type errReader struct{}
 
 func (errReader) Read(_ []byte) (n int, err error) {
 	return 0, errors.New("test error")
-}
-
-func TestSanitizeReqURL(t *testing.T) {
-	tbl := []struct {
-		in  string
-		out string
-	}{
-		{"", ""},
-		{"xyz=123", "xyz=123"},
-		{"foo=bar&foo=buzz", "foo=bar&foo=buzz"},
-		{"foo=%2&password=1234", "password=********"},
-		{"xyz=123&seCret=asdfghjk", "seCret=********&xyz=123"},
-		{"xyz=123&secret=asdfghjk&key=val", "key=val&secret=********&xyz=123"},
-		{"xyz=123&secret=asdfghjk&key=val&password=1234", "key=val&password=********&secret=********&xyz=123"},
-		{"xyz=тест&passwoRD=1234", "passwoRD=********&xyz=тест"},
-		{"xyz=тест&password=1234&bar=buzz", "bar=buzz&password=********&xyz=тест"},
-		{"xyz=тест&password=пароль&bar=buzz", "bar=buzz&password=********&xyz=тест"},
-		{"xyz=тест&password=пароль&bar=buzz&q=?sss?ccc", "bar=buzz&password=********&q=?sss?ccc&xyz=тест"},
-	}
-	unesc := func(s string) string {
-		s, _ = url.QueryUnescape(s)
-		return s
-	}
-	var l *Middleware
-	for i, tt := range tbl {
-		t.Run(tt.in, func(t *testing.T) {
-			assert.Equal(t, tt.out, unesc(l.sanitizeQuery(tt.in)), "check #%d, %s", i, tt.in)
-		})
-	}
 }
 
 func TestLoggerApacheCombined(t *testing.T) {

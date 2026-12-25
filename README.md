@@ -116,7 +116,7 @@ Options:
 - `BodyFn(fn)` - transforms the logged body, see above
 - `ApacheCombined` - writes the Apache Combined Log Format, which has no prefix, subject, request ID or body
 
-The query values of `password`, `passwd`, `secret`, `credentials` and `token` are logged as `********`. Only these exact names are masked, in any letter case; others, such as `access_token` or `api_key`, are logged as sent.
+The query values of `password`, `passwd`, `secret`, `credentials` and `token` are logged as `********`. Only these exact names are masked, in any letter case; others, such as `access_token` or `api_key`, are logged as sent. If a query contains a masked parameter or can't be fully parsed, its parameters are sorted by name, and the ones that can't be parsed are left out. `rest.Recoverer`, `rest.SendErrorJSON` and `rest.ErrorLogger.Log` follow the same masking rules.
 
 The response writer the logger hands to the next handler offers `Flush` and `Hijack` only when the writer beneath it does, and exposes that writer to `http.ResponseController` through `Unwrap`.
 
