@@ -110,7 +110,7 @@ func TestBenchmark_Cleanup(t *testing.T) {
 	bench := NewBenchmarks()
 	for i := range 1000 {
 		bench.nowFn = func() time.Time {
-			return time.Date(2022, 5, 15, 0, 0, 0, 0, time.UTC).Add(time.Duration(i) * time.Second) // every 2s fake time
+			return time.Date(2022, 5, 15, 0, 0, 0, 0, time.UTC).Add(time.Duration(i) * time.Second) // one second of fake time per iteration
 		}
 		bench.update(time.Millisecond * 50)
 	}

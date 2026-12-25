@@ -166,7 +166,7 @@ func TestCleanPath_DoubleCleanPrevention(t *testing.T) {
 	rr := httptest.NewRecorder()
 	// chain two CleanPath calls
 	countingClean(countingClean(testHandler)).ServeHTTP(rr, req)
-	// path.Clean is called but context flag prevents redundant processing
+	// the first call cleans the path and sets a context flag, so the second one skips it
 	assert.Equal(t, 2, cleanCount, "middleware called twice")
 }
 

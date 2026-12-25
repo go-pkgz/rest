@@ -62,7 +62,7 @@ func (b *Benchmarks) WithTimeRange(maximum time.Duration) *Benchmarks {
 	return b
 }
 
-// Handler calculates 1/5/10m request per second and allows to access those values
+// Handler measures how long each request takes and collects the data for Stats
 func (b *Benchmarks) Handler(next http.Handler) http.Handler {
 
 	fn := func(w http.ResponseWriter, r *http.Request) {
