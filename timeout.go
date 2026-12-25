@@ -3,6 +3,7 @@ package rest
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"maps"
 	"net/http"
 	"sync"
@@ -117,7 +118,8 @@ func (tw *timeoutWriter) Write(p []byte) (int, error) {
 }
 
 // WriteHeader implements http.ResponseWriter, recording the status for the buffered
-// response. It is a no-op after the timeout has fired or after the first call.
+// response. It is a no-op after the timeout has fired or after the first call. A status that net/http
+// panics on makes it panic here, in the handler, where a Recoverer inside Timeout can answer it.
 func (tw *timeoutWriter) WriteHeader(code int) {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
@@ -143,6 +145,9 @@ func (tw *timeoutWriter) reset(header http.Header) bool {
 func (tw *timeoutWriter) setHeaderLocked(code int) {
 	if tw.err != nil || tw.wroteHeader {
 		return
+	}
+	if code < 100 || code > 999 {
+		panic(fmt.Sprintf("invalid WriteHeader code %v", code))
 	}
 	tw.wroteHeader = true
 	tw.code = code

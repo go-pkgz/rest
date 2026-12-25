@@ -592,7 +592,7 @@ func TestGzipInvalidStatus(t *testing.T) {
 		{name: "zero", outside: direct, statuses: []int{0}, want: http.StatusInternalServerError},
 		{name: "too big, compressible type", ctype: "application/json", outside: direct, statuses: []int{1001},
 			want: http.StatusInternalServerError},
-		{name: "under Timeout, which keeps it", ctype: "application/json", outside: Timeout(time.Minute), statuses: []int{0},
+		{name: "under Timeout", ctype: "application/json", outside: Timeout(time.Minute), statuses: []int{0},
 			want: http.StatusInternalServerError},
 		{name: "under Timeout, before a valid one", ctype: "application/json", outside: Timeout(time.Minute),
 			statuses: []int{0, http.StatusOK}, want: http.StatusInternalServerError},
