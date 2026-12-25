@@ -248,11 +248,11 @@ and added to the request's context, where handlers read it with `rest.GetTraceID
 
 ### Deprecation middleware
 
-`rest.Deprecation(version, date)` adds the HTTP Deprecation response header in the format of
-[draft-dalal-deprecation-header-00](https://tools.ietf.org/id/draft-dalal-deprecation-header-00.html),
-i.e. `Deprecation: version="v1", date="2026-01-02T03:04:05Z"`. This format predates
-[RFC 9745](https://www.rfc-editor.org/rfc/rfc9745), whose header carries a date only, so clients written for the RFC
-will not parse it.
+`rest.Deprecation(version, date)` adds the HTTP Deprecation response header with the fields of
+[draft-dalal-deprecation-header-00](https://datatracker.ietf.org/doc/html/draft-dalal-deprecation-header-00),
+i.e. `Deprecation: version="v1", date="2026-01-02T03:04:05Z"`. The date is in the RFC 3339 format, while the draft has
+an HTTP-date there. The draft predates [RFC 9745](https://www.rfc-editor.org/rfc/rfc9745), whose header carries a date
+only, so clients written for the RFC will not parse it.
 
 ### BasicAuth middleware
 
@@ -653,8 +653,9 @@ To retrieve the data user should call `Stats(d duration)` method.
 The `duration` is the time window for which the benchmark data should be returned. 
 It can be any duration from 1s to the kept time range. Note: all the time data is in microseconds.
 
-`RequestsSec` is the number of requests divided by the time between the first and the last second that had requests in
-the window (at least one second), so it is the rate while requests were coming, not an average over the whole window:
+`RequestsSec` is the number of requests divided by the number of seconds from the first second with requests in the
+window through the last, including any idle seconds in between, so it is the rate while requests were coming, not an
+average over the whole window:
 60 requests in a single second give 60 for a one-minute window.
 
 example with chi router:

@@ -66,7 +66,7 @@ func cleanDoubleSlashes(p string) string {
 	return b.String()
 }
 
-// StripSlashes middleware removes trailing slashes from URL path.
+// StripSlashes middleware removes one trailing slash from the URL path.
 // For example, /users/1/ becomes /users/1.
 // The root path "/" is preserved.
 func StripSlashes(next http.Handler) http.Handler {
