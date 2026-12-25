@@ -534,3 +534,18 @@ func TestHeadersValueWithColon(t *testing.T) {
 type bufLog struct{ buf bytes.Buffer }
 
 func (b *bufLog) Logf(format string, args ...any) { fmt.Fprintf(&b.buf, format, args...) }
+
+type logFunc func(format string, args ...any)
+
+func (f logFunc) Logf(format string, args ...any) { f(format, args...) }
+
+func TestRecovererStackIsNotFormat(t *testing.T) {
+	var formats, lines []string
+	h := Recoverer(logFunc(func(format string, args ...any) {
+		formats, lines = append(formats, format), append(lines, fmt.Sprintf(format, args...))
+	}))(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("oh my!") }))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/failed", http.NoBody))
+	assert.Equal(t, []string{"request panic for %s from %s, %v", "%s"}, formats)
+	require.Len(t, lines, 2)
+	assert.Contains(t, lines[1], "goroutine ")
+}
