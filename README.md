@@ -7,6 +7,56 @@
 
 ## Middlewares 
 
+| For | Middlewares |
+|---|---|
+| Logs and measurements | [Logger](#logger-middleware), [Trace](#trace-middleware), [Recoverer](#recoverer-middleware), [Benchmarks](#benchmarks-middleware) |
+| Client address | [RealIP](#realip-middleware), [RealIPWithTrustedProxies](#realipwithtrustedproxies-middleware), [OnlyFrom](#onlyfrom-middleware) |
+| Access | [BasicAuth](#basicauth-middleware-family), [CORS](#cors-middleware), [CSRF](#csrf-middleware), [Secure](#secure-middleware), [Reject](#reject-middleware), [BlackWords](#blackwords-middleware) |
+| Limits | [Throttle](#throttle-middleware), [SizeLimit](#sizelimit-middleware), [Timeout](#timeout-middleware) |
+| Caching and compression | [CacheControl](#cachecontrol-middleware), [NoCache](#nocache-middleware), [Gzip](#gzip-middleware) |
+| Request path and headers | [Rewrite](#rewrite-middleware), [CleanPath](#cleanpath-middleware), [StripSlashes](#stripslashes-middleware), [Headers](#headers-middleware) |
+| Response headers | [AppInfo](#appinfo-middleware), [Deprecation](#deprecation-middleware) |
+| Ready-made endpoints | [Ping](#ping-pong-middleware), [Health](#health-middleware), [Metrics](#metrics-middleware), [Profiler](#profiler) |
+| Applying another middleware on a condition | [Maybe](#maybe-middleware) |
+
+Every middleware is a `func(http.Handler) http.Handler` or returns one, so it works with `net/http` alone, through `rest.Wrap`, and with
+the `Use` method of routers such as chi. `Profiler` returns a handler to mount. The JSON, error and file server functions are under [Helpers](#helpers).
+
+### Order of middlewares
+
+The first middleware passed to `rest.Wrap` or `Use` is the outermost: it sees the request first and the response last.
+A chain in an order that works:
+
+```go
+handler := rest.Wrap(mux,
+    rest.RealIPWithTrustedProxies(trusted),
+    rest.Trace,
+    logger.New(logger.Log(backend)).Handler,
+    rest.CORS(rest.CorsAllowedOrigins("https://app.example.com")),
+    rest.Gzip(),
+    rest.Timeout(10*time.Second),
+    rest.Recoverer(backend),
+    rest.BasicAuthWithUserPasswd("admin", "secret"),
+)
+```
+
+What the order decides:
+
+- `RealIP` or `RealIPWithTrustedProxies` goes outside everything that reads the client address, such as the logger and `OnlyFrom`.
+- The logger goes outside `Timeout` and `Recoverer`, so it logs 504 for a request that timed out, and 500 for a panic before the
+  handler wrote anything. Inside them it logs the status the handler had set by then, 200 if none.
+- `Recoverer` goes inside `Timeout`, which runs the handler in a goroutine of its own. Outside, it logs a stack trace that does not name
+  the function that panicked, and logs nothing for a panic after the deadline.
+- `CORS` goes outside authentication: browsers send preflight requests without credentials, so authentication would reject them.
+- `NoCache` and `CacheControl` are not for the same route. With `NoCache` outside, it removes `If-None-Match` from the request, so there
+  are no 304 answers, and `CacheControl` replaces its `Cache-Control` header.
+- `CleanPath`, `StripSlashes` and `Rewrite` change the path, so they go around the router; on a single route they run after it was matched.
+  `StripSlashes` does not fit an `http.ServeMux` with a route like `/images/` and none for `/images`: the mux redirects `/images` back to
+  `/images/` every time.
+- `Timeout` replaces a header set outside it if the handler sets the same one. So a handler inside it that sets `Vary` drops the values
+  of `CORS` and `Gzip` in the chain above.
+- Handlers that stream or hijack the connection stay out of `Timeout`, which buffers the response.
+
 ### AppInfo middleware
 
 `rest.AppInfo(app, author, version string)` adds info to every response header:
