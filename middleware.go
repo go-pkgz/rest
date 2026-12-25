@@ -118,7 +118,7 @@ func Recoverer(l logger.Backend) func(http.Handler) http.Handler {
 					}
 					l.Logf("request panic for %s from %s, %v", errLineBreaks.Replace(urlmask.String(r.URL)), r.RemoteAddr, rvr)
 					l.Logf("%s", debug.Stack()) // an argument, as a stack can have "%" in it: yaml.v3 is "yaml%2ev3" there
-					if sw.started {
+					if sw.started || buffered { // http.Error keeps the headers the handler set, also before a write
 						if r.MultipartForm != nil {
 							_ = r.MultipartForm.RemoveAll() // over HTTP/1 net/http does it only for a handler that returns
 						}

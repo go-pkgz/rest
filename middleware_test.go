@@ -240,22 +240,31 @@ func TestMiddleware_RecovererStartedResponse(t *testing.T) {
 
 // a write that only Timeout had buffered counted as a started response, and the client got a dropped connection
 func TestMiddleware_RecovererInsideTimeout(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("X-Handler", "value")
-		w.WriteHeader(http.StatusCreated)
-		_, err := w.Write([]byte("partial"))
-		assert.NoError(t, err)
-		panic("oh my!")
-	})
+	handler := func(early bool) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-Handler", "value")
+			if early {
+				w.Header().Set("Content-Encoding", "gzip")
+				w.WriteHeader(http.StatusEarlyHints)
+				panic("oh my!")
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, err := w.Write([]byte("partial"))
+			assert.NoError(t, err)
+			panic("oh my!")
+		})
+	}
 	direct := func(h http.Handler) http.Handler { return h }
 
 	tbl := []struct {
 		name            string
 		between, inside func(http.Handler) http.Handler
 		appName         string
+		early           bool // panic before a write
 		aborted         bool
 	}{
 		{name: "directly inside", between: direct, inside: direct},
+		{name: "before a write", between: AppInfo("app", "author", "1.0"), inside: direct, appName: "app", early: true},
 		{name: "headers only between", between: AppInfo("app", "author", "1.0"), inside: direct, appName: "app"},
 		{name: "gzip inside recoverer", between: direct, inside: Gzip()},
 		{name: "another writer between", between: Gzip(), inside: direct, aborted: true},
@@ -263,7 +272,7 @@ func TestMiddleware_RecovererInsideTimeout(t *testing.T) {
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
 			l, reqLog := &mockLgr{}, &mockLgr{}
-			ts := httptest.NewServer(Wrap(handler, logger.New(logger.Log(reqLog)).Handler, Timeout(time.Minute), tt.between,
+			ts := httptest.NewServer(Wrap(handler(tt.early), logger.New(logger.Log(reqLog)).Handler, Timeout(time.Minute), tt.between,
 				Recoverer(l), tt.inside))
 			defer ts.Close()
 
