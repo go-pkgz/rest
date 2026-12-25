@@ -49,6 +49,22 @@ func TestLoggerMinimal(t *testing.T) {
 
 }
 
+func TestLoggerMethodIsNotALevel(t *testing.T) {
+	line := func(method string, opts ...Option) string {
+		lb := &mockLgr{}
+		h := New(append([]Option{Log(lb)}, opts...)...).Handler(http.NotFoundHandler())
+		r := httptest.NewRequest(http.MethodGet, "/x", http.NoBody)
+		r.Method = method // httptest.NewRequest panics on some of these
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		return lb.buf.String()
+	}
+	for _, method := range []string{"TRACE", "DEBUG", "INFO", "WARN", "ERROR", "PANIC", "FATAL", "[FATAL]", "FATAL: x"} {
+		assert.True(t, strings.HasPrefix(line(method), `"`+method+`" - /x - `), line(method))
+		assert.True(t, strings.HasPrefix(line(method, Prefix("[INFO]")), "[INFO] "+method+" - /x - "))
+	}
+	assert.True(t, strings.HasPrefix(line(http.MethodGet), "GET - /x - "))
+}
+
 func TestLoggerMinimalLocalhost(t *testing.T) {
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

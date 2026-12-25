@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -159,6 +160,13 @@ func (l *Middleware) Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(fn)
 }
 
+// plainMethods can start a line of the default format as they are, without a prefix it quotes all others. The client
+// picks the method, and loggers such as lgr read the level from the start of the line: a request with DEBUG could be
+// missing from the log, and one with FATAL would end the process. This is not a list of levels, because the HTTP/2
+// server accepts almost any text as a method.
+var plainMethods = []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+	http.MethodDelete, http.MethodConnect, http.MethodOptions}
+
 func (l *Middleware) formatDefault(r *http.Request, p *logParts) string {
 	var bld strings.Builder
 	if l.prefix != "" {
@@ -166,8 +174,13 @@ func (l *Middleware) formatDefault(r *http.Request, p *logParts) string {
 		_, _ = bld.WriteString(" ")
 	}
 
+	method := p.method
+	if l.prefix == "" && !slices.Contains(plainMethods, method) {
+		method = strconv.Quote(method)
+	}
+
 	_, _ = fmt.Fprintf(&bld, "%s - %s - %s - %s - %d (%d) - %v",
-		p.method, p.rawURL, p.host, p.remoteIP, p.statusCode, p.respSize, p.duration)
+		method, p.rawURL, p.host, p.remoteIP, p.statusCode, p.respSize, p.duration)
 
 	if p.user != "" {
 		_, _ = bld.WriteString(" - ")
