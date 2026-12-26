@@ -72,6 +72,82 @@ func TestRewriteToRoot(t *testing.T) {
 	}
 }
 
+func TestRewrite_Target(t *testing.T) {
+	const from, to = "^/sites/(.*)/settings/$", "/sites/settings/$1"
+	tests := []struct {
+		name, from, to, url string
+		path, query         string
+	}{
+		{name: "url in the query", from: "^/home$", to: "/login?next=https://example.com/a", url: "/home",
+			path: "/login", query: "next=https://example.com/a"},
+		{name: "dot segments in the query", from: "^/home$", to: "/login?next=/a/../b", url: "/home", path: "/login", query: "next=/a/../b"},
+		{name: "query ends with a slash", from: "^/home$", to: "/login?next=/a/", url: "/home", path: "/login", query: "next=/a/"},
+		{name: "slash before a query with dot segments", from: "^/home$", to: "/a/?next=/b/../c/", url: "/home",
+			path: "/a/", query: "next=/b/../c/"},
+		{name: "path cleaned before the query", from: "^/home$", to: "/a/..//b/?x=1", url: "/home", path: "/b/", query: "x=1"},
+		{name: "root path before the query", from: "^/api/(.*)$", to: "/$1?x=//", url: "/api/", path: "/", query: "x=//"},
+
+		{name: "percent in a capture", from: from, to: to, url: "/sites/100%25/settings/", path: "/sites/settings/100%"},
+		{name: "question mark in a capture", from: from, to: to, url: "/sites/a%3Fb=c/settings/", path: "/sites/settings/a?b=c"},
+		{name: "hash in a capture", from: from, to: to, url: "/sites/a%23b/settings/", path: "/sites/settings/a#b"},
+		{name: "line break in a capture", from: "(?s)" + from, to: to, url: "/sites/a%0Ab/settings/", path: "/sites/settings/a\nb"},
+		{name: "doubly encoded capture", from: from, to: to, url: "/sites/a%2541/settings/", path: "/sites/settings/a%41"},
+		{name: "doubly encoded dot segment", from: from, to: to, url: "/sites/%252e%252e/settings/", path: "/sites/settings/%2e%2e"},
+		{name: "percent outside the match", from: "/old/", to: "/new/", url: "/100%25/old/50%25", path: "/100%/new/50%"},
+		{name: "question mark and hash after the match", from: "^/old", to: "/new", url: "/old/a%3Fb%23c", path: "/new/a?b#c"},
+		{name: "percent with several matches", from: "/([a-z%]+)(?P<opt>=)?", to: "/x$0-$1${opt}", url: "/a%25/b%25",
+			path: "/x/a%-a%/x/b%-b%"},
+		{name: "escaped query value in a capture", from: "^/q/(.*)$", to: "/search?$1", url: "/q/x=a%252Bb", path: "/search", query: "x=a%252Bb"},
+		{name: "percent in a capture for the query", from: "^/find/(.*)$", to: "/search?q=$1", url: "/find/100%25", path: "/search", query: "q=100%25"},
+
+		{name: "slashes in a capture", from: from, to: to, url: "/sites/a/b/settings/", path: "/sites/settings/a/b"},
+		{name: "space and unicode in a capture", from: from, to: to, url: "/sites/a%20%C3%A9/settings/", path: "/sites/settings/a é"},
+		{name: "dot segments in a capture", from: from, to: to, url: "/sites/../settings/", path: "/sites"},
+		{name: "escape in the rule", from: "^/home$", to: "/a%20b%3Fc", url: "/home", path: "/a b?c"},
+		{name: "named and optional groups", from: "^/(?P<id>[a-z]+)(/x)?$", to: "/v/${id}$2", url: "/abc", path: "/v/abc"},
+		{name: "several matches", from: "/a", to: "/b", url: "/a/a/c", path: "/b/b/c"},
+		{name: "query pairs in a capture", from: "^/q/(.*)$", to: "/search?$1", url: "/q/a=1&b=2", path: "/search", query: "a=1&b=2"},
+		{name: "rest of the path after the query", from: "^/old", to: "/new?x=1", url: "/old/abc", path: "/new", query: "x=1/abc"},
+		{name: "target with a query only", from: "^/home$", to: "?next=//a", url: "/home", path: "", query: "next=//a"},
+		{name: "plus in a capture for the query", from: "^/find/(.*)$", to: "/search?q=$1", url: "/find/a+b", path: "/search", query: "q=a+b"},
+		{name: "request query kept", from: "^/home$", to: "/new", url: "/home?a=b", path: "/new", query: "a=b"},
+		{name: "request query replaced", from: "^/home$", to: "/new?x=1", url: "/home?a=b", path: "/new", query: "x=1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			called := false
+			handler := Rewrite(tt.from, tt.to)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				called = true
+				assert.Equal(t, tt.path, r.URL.Path)
+				assert.Equal(t, tt.query, r.URL.RawQuery)
+			}))
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, httptest.NewRequest("GET", tt.url, http.NoBody))
+			assert.True(t, called, "status %d", rr.Code)
+		})
+	}
+}
+
+func TestRewrite_EscapedPath(t *testing.T) {
+	for reqURL, want := range map[string]string{
+		"/old/a!b(c)":     "/new/a!b(c)",
+		"/old/100%25":     "/new/100%25",
+		"/old/%252e%252e": "/new/%252e%252e",
+		"/old/a%3Fb":      "/new/a%3Fb",
+	} {
+		t.Run(reqURL, func(t *testing.T) {
+			called := false
+			handler := Rewrite("^/old/(.*)$", "/new/$1")(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				called = true
+				assert.Equal(t, want, r.URL.EscapedPath())
+			}))
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, httptest.NewRequest("GET", reqURL, http.NoBody))
+			assert.True(t, called, "status %d", rr.Code)
+		})
+	}
+}
+
 func TestRewrite_NoMatch(t *testing.T) {
 	handlerCalled := false
 	testHandler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
