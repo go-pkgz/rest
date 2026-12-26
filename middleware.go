@@ -162,9 +162,10 @@ func Headers(headers ...string) func(http.Handler) http.Handler {
 // borrowed from https://github.com/go-chi/chi/blob/master/middleware/maybe.go
 func Maybe(mw func(http.Handler) http.Handler, maybeFn func(r *http.Request) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
+		wrapped := mw(next) // once, the middleware can keep a state for all requests in it
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if maybeFn(r) {
-				mw(next).ServeHTTP(w, r)
+				wrapped.ServeHTTP(w, r)
 			} else {
 				next.ServeHTTP(w, r)
 			}

@@ -475,6 +475,30 @@ func TestMaybe(t *testing.T) {
 	}
 }
 
+func TestMaybe_MiddlewareState(t *testing.T) {
+	allowOne := func(next http.Handler) http.Handler {
+		var count atomic.Int32
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if count.Add(1) > 1 {
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	h := Maybe(allowOne, func(r *http.Request) bool { return r.URL.Path == "/limited" })(
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+
+	for _, tt := range []struct {
+		path   string
+		status int
+	}{{"/other", http.StatusOK}, {"/limited", http.StatusOK}, {"/other", http.StatusOK}, {"/limited", http.StatusTooManyRequests}} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", tt.path, http.NoBody))
+		assert.Equal(t, tt.status, w.Code, tt.path)
+	}
+}
+
 func TestRealIP(t *testing.T) {
 
 	handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {

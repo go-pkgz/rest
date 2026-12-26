@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -727,6 +728,57 @@ func TestLogger_WriteHeader(t *testing.T) {
 	assert.Contains(t, s, "201")
 }
 
+func TestLogger_StatusClientGets(t *testing.T) {
+	type rw = http.ResponseWriter
+	tbl := []struct {
+		name string
+		fn   func(w rw)
+		want int
+	}{
+		{"no status", func(rw) {}, http.StatusOK},
+		{"second status", func(w rw) { w.WriteHeader(http.StatusCreated); w.WriteHeader(http.StatusTeapot) }, http.StatusCreated},
+		{"after a write", func(w rw) { _, _ = w.Write([]byte("ok")); w.WriteHeader(http.StatusTeapot) }, http.StatusOK},
+		{"after Flush", func(w rw) { w.(http.Flusher).Flush(); w.WriteHeader(http.StatusTeapot) }, http.StatusOK},
+		{"after FlushError", func(w rw) { _ = http.NewResponseController(w).Flush(); w.WriteHeader(http.StatusTeapot) }, http.StatusOK},
+		{"after early hints", func(w rw) { w.WriteHeader(http.StatusEarlyHints); w.WriteHeader(http.StatusTeapot) }, http.StatusTeapot},
+		{"early hints only", func(w rw) { w.WriteHeader(http.StatusEarlyHints) }, http.StatusOK},
+		{"after an invalid status", func(w rw) {
+			assert.Panics(t, func() { w.WriteHeader(0) })
+			w.WriteHeader(http.StatusInternalServerError)
+		}, http.StatusInternalServerError},
+	}
+	wrappers := []struct { // the logger has a writer of its own for each
+		name string
+		wrap func(w rw) rw
+	}{
+		{"flusher and hijacker", func(w rw) rw { return w }},
+		{"flusher", func(w rw) rw { return flushOnlyWriter{plainWriter{w}} }},
+		{"unwrap", func(w rw) rw { return unwrapOnlyWriter{plainWriter{w}} }},
+	}
+	for _, tt := range tbl {
+		for _, wr := range wrappers {
+			if tt.name == "after Flush" && wr.name == "unwrap" {
+				continue // no Flush to call
+			}
+			t.Run(tt.name+", "+wr.name, func(t *testing.T) {
+				lb := &mockLgr{}
+				h := New(Log(lb)).Handler(http.HandlerFunc(func(w rw, _ *http.Request) { tt.fn(w) }))
+				ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w rw, r *http.Request) {
+					h.ServeHTTP(wr.wrap(w), r)
+				}))
+				ts.Config.ErrorLog = log.New(io.Discard, "", 0) // the server reports every superfluous WriteHeader
+				ts.Start()
+				resp, err := http.Get(ts.URL)
+				require.NoError(t, err)
+				require.NoError(t, resp.Body.Close())
+				ts.Close() // waits for the log line
+				assert.Equal(t, tt.want, resp.StatusCode)
+				assert.Contains(t, lb.buf.String(), fmt.Sprintf(" - %d (", tt.want))
+			})
+		}
+	}
+}
+
 func TestLogger_Flush(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, err := w.Write([]byte("streaming"))
@@ -951,6 +1003,14 @@ type plainWriter struct{ w http.ResponseWriter }
 func (p plainWriter) Header() http.Header         { return p.w.Header() }
 func (p plainWriter) Write(b []byte) (int, error) { return p.w.Write(b) }
 func (p plainWriter) WriteHeader(code int)        { p.w.WriteHeader(code) }
+
+type flushOnlyWriter struct{ plainWriter }
+
+func (f flushOnlyWriter) Flush() { f.w.(http.Flusher).Flush() }
+
+type unwrapOnlyWriter struct{ plainWriter }
+
+func (u unwrapOnlyWriter) Unwrap() http.ResponseWriter { return u.w }
 
 type hijackOnlyWriter struct{ plainWriter }
 

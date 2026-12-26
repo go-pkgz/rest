@@ -14,14 +14,14 @@ func TestNoCache(t *testing.T) {
 	rr := httptest.NewRecorder()
 	testHandler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		t.Logf("%+v", r)
+		assert.Empty(t, r.Header)
 	})
 
 	handler := NoCache(testHandler)
 	req, err := http.NewRequest("GET", "/api/v1/params", http.NoBody)
 	require.NoError(t, err)
 	req.Header.Set("ETag", "123")
-	req.Header.Set("If-None-Match", "xyz")
-	require.NoError(t, err)
+	req.Header["If-None-Match"] = []string{"", "xyz"}
 	handler.ServeHTTP(rr, req)
 
 	assert.Equal(t, "Thu, 01 Jan 1970 00:00:00 GMT", rr.Header().Get("Expires"))
