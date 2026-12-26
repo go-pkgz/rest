@@ -268,6 +268,8 @@ The `Rewrite` middleware is designed to rewrite the URL path based on a given ru
 
 For example, `Rewrite("^/sites/(.*)/settings/$", "/sites/settings/$1")` will change request's URL from `/sites/id1/settings/` to `/sites/settings/id1`
 
+The target can have a query. It replaces the query of the request and is passed on as written; without one, the request keeps its own. Text taken from the request path, such as `$1`, stays text: an encoded `?`, `#` or `%` in it doesn't start a query and isn't decoded again. In the query of the target, `&`, `=` and `+` of that text keep their meaning, so `/search?$1` can take whole parameters from the path.
+
 ### CleanPath middleware
 
 Cleans double slashes from URL path. For example, requests to `/users//1` or `//users////1` will be cleaned to `/users/1` before routing. Trailing slashes are preserved: `/api//v1/` becomes `/api/v1/`. Note: dot segments (`.` and `..`) are intentionally not cleaned to preserve routing semantics.
