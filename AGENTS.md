@@ -17,12 +17,13 @@ Dependencies are deliberately tiny: only `stretchr/testify` (tests) and `golang.
 
 ## Architecture
 
-Three public packages and two internal:
+Three public packages and three internal:
 - **`rest`** (root) — all middlewares plus JSON/error/file-server helpers.
 - **`logger`** — request-logging middleware, split out so it can be wired to any backend via the `logger.Backend` interface (`Logf(format, args...)`). Configured with functional options (`logger.New(logger.Prefix(...), logger.WithBody, ...)`).
 - **`realip`** — `realip.Get(r)` extracts the client IP from proxy headers. Used by `rest.RealIP`, `OnlyFrom` and the `logger` package. Only public IPs are accepted from headers. `realip.GetTrusted(r, trusted)` reads `X-Forwarded-For` (and with `realip.PreferXRealIP()` first `X-Real-IP`) only from a peer in the trusted list; `rest.RealIPWithTrustedProxies` sets `RemoteAddr` from it and removes the forwarding headers, so the later `realip.Get` calls agree with it.
 - **`internal/requestid`**: the request ID that `Trace` keeps in the request context, shared with the `logger` package, which can't import `rest` because `rest` imports it.
-- **`internal/urlmask`**: `urlmask.String(r.URL)`, the request URL with the values of secret query parameters hidden. Every log line with a request URL uses it: `logger`, `Recoverer` and `errDetailsMsg`. `urlmask.Text` does the same for a URL held as text, the `Referer` in the Apache format.
+- **`internal/urlmask`** hides secret query values. `Recoverer` uses `urlmask.String(r.URL)`, while `logger` and `errDetailsMsg` use `urlmask.Decoded(r.URL)` to unescape the masked URL. The Apache format uses `urlmask.Text` for the `Referer`.
+- **`internal/logtext`** replaces line breaks in log fields with spaces.
 
 ### Middleware conventions
 
@@ -52,7 +53,7 @@ CSRF protection has **two implementations behind one identical public API**, sel
 ## Conventions
 
 - **One test file per source file**: `foo.go` → `foo_test.go` only. Table-driven with testify. Note `depricattion.go`/`depricattion_test.go` is misspelled but is the real filename — don't "fix" it without intent, it's the established path.
-- Client text in a log line goes through `lineBreaks` (`logger`) or `errLineBreaks` (`rest`). The request log and `Recoverer` apply it to each field, as the prefix and the panic value can have line breaks on purpose; `errDetailsMsg` applies it to its whole line.
+- Client text in a log line goes through `logtext.OneLine`. The request log and `Recoverer` apply it to each field, as the prefix and the panic value can have line breaks on purpose. `errDetailsMsg` applies it to its whole line.
 - After changing or adding a middleware/helper, update `README.md` — it documents every middleware and helper and is the primary user-facing doc.
 - Lint config (`.golangci.yml`) is strict (`govet enable-all`, revive, gocritic with performance/style/experimental). `modernize` is enabled — prefer `any` over `interface{}`, `slices`/`maps` stdlib, etc.
 - `errDetailsMsg` reads `runtime.Caller(2)` for its `[caused by file:line func]` suffix, so a test that checks the suffix must call it through a closure that the test function calls directly (as `TestErrorDetailsMsg` does). A direct call, including one from a `t.Run` subtest function, makes frame 2 `testing.tRunner`, so the suffix names it instead of the test.
