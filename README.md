@@ -268,7 +268,7 @@ The `Rewrite` middleware is designed to rewrite the URL path based on a given ru
 
 For example, `Rewrite("^/sites/(.*)/settings/$", "/sites/settings/$1")` will change request's URL from `/sites/id1/settings/` to `/sites/settings/id1`
 
-The target can have a query. It replaces the query of the request and is passed on as written; without one, the request keeps its own. Text taken from the request path, such as `$1`, stays text: an encoded `?`, `#` or `%` in it doesn't start a query and isn't decoded again. In the query of the target, `&`, `=` and `+` of that text keep their meaning, so `/search?$1` can take whole parameters from the path.
+The target can have a query. If it is not empty, it replaces the query of the request and is passed on as written; otherwise, as with `/new?`, the request keeps its own. Text taken from the request path, such as `$1`, stays text: an encoded `?`, `#` or `%` in it doesn't start a query and isn't decoded again. In the query of the target, `&`, `=` and `+` of that text keep their meaning, so `/search?$1` can take whole parameters from the path.
 
 ### CleanPath middleware
 
