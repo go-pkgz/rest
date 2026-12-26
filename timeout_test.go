@@ -2,6 +2,7 @@ package rest
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -236,5 +237,52 @@ func TestTimeoutWriter_Reset(t *testing.T) {
 	t.Run("refused after the timeout", func(t *testing.T) {
 		tw := &timeoutWriter{h: http.Header{}, err: http.ErrHandlerTimeout}
 		assert.False(t, tw.reset(http.Header{}))
+	})
+}
+
+// Timeout only stored an invalid status, so net/http panicked on it after the handler and Recoverer had returned
+func TestTimeout_InvalidStatus(t *testing.T) {
+	tbl := []struct {
+		name     string
+		statuses []int
+		want     int
+	}{
+		{name: "zero", statuses: []int{0}, want: http.StatusInternalServerError},
+		{name: "too small", statuses: []int{99}, want: http.StatusInternalServerError},
+		{name: "too big", statuses: []int{1000}, want: http.StatusInternalServerError},
+		{name: "before a valid one", statuses: []int{0, http.StatusTeapot}, want: http.StatusInternalServerError},
+		{name: "after a valid one", statuses: []int{http.StatusTeapot, 0}, want: http.StatusTeapot},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			lgr := &mockLgr{}
+			ts := httptest.NewServer(Timeout(time.Minute)(Recoverer(lgr)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				for _, status := range tt.statuses {
+					w.WriteHeader(status)
+				}
+			}))))
+			defer ts.Close()
+			resp, err := ts.Client().Get(ts.URL)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			assert.Equal(t, tt.want, resp.StatusCode)
+			ts.Close() // the handler is done with the log
+			if tt.want == http.StatusInternalServerError {
+				assert.Contains(t, lgr.buf.String(), fmt.Sprintf("invalid WriteHeader code %d", tt.statuses[0]))
+			}
+		})
+	}
+
+	t.Run("after the timeout", func(t *testing.T) {
+		tw := &timeoutWriter{h: http.Header{}, err: http.ErrHandlerTimeout}
+		assert.NotPanics(t, func() { tw.WriteHeader(0) })
+	})
+
+	t.Run("valid limits", func(t *testing.T) {
+		for _, status := range []int{100, 999} {
+			tw := &timeoutWriter{h: http.Header{}}
+			assert.NotPanics(t, func() { tw.WriteHeader(status) })
+			assert.Equal(t, status, tw.code)
+		}
 	})
 }

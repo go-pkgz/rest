@@ -186,8 +186,10 @@ test that calls the handler directly, without a server, sees that panic. To know
 exposes that writer to `http.ResponseController` through `Unwrap`. `http.Pusher` and `http.CloseNotifier` are not
 available through it.
 
-Directly inside `Timeout` nothing is sent until the handler returns or the deadline passes. Until then `Recoverer` drops
-what the handler wrote, with all headers set inside `Recoverer`, and returns the 500 after a write too.
+Directly inside `Timeout` nothing is sent until the handler returns or the deadline passes. Until then `Recoverer` can
+return the 500 even after a write. If `Timeout` has buffered a status, an informational one included, or a write,
+`Recoverer` drops the buffered response with all headers set inside `Recoverer`. Otherwise these headers stay on the 500,
+except those `http.Error` replaces, the same as without `Timeout`.
 
 `http.ErrAbortHandler` is re-panicked untouched and neither logged nor turned into a 500, as `net/http`
 relies on the sentinel reaching the server to abort the response and close the connection.

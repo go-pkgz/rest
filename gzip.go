@@ -57,7 +57,7 @@ func (w *gzipResponseWriter) WriteHeader(status int) {
 	}
 	if status < 100 || status > 999 {
 		// net/http panics on it, so it goes first, before the status is kept or compression starts. A writer that
-		// returns, as the one of Timeout, has taken it as the final status
+		// returns has taken it as the final status
 		w.ResponseWriter.WriteHeader(status)
 		w.committed = true
 		return
