@@ -3,6 +3,7 @@ package rest
 import (
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -63,4 +64,15 @@ func TestSizeLimit(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestSizeLimitMax(t *testing.T) {
+	handler := SizeLimit(math.MaxInt64)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		assert.Equal(t, "1234567", string(body))
+	}))
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest("POST", "/", strings.NewReader("1234567")))
+	assert.Equal(t, http.StatusOK, rr.Code)
 }

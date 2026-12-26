@@ -57,6 +57,21 @@ func TestRewriteCleanupWithSlash(t *testing.T) {
 	handler.ServeHTTP(rr, req)
 }
 
+func TestRewriteToRoot(t *testing.T) {
+	for _, to := range []string{"/", "/?foo=bar", "//", "/abc/../"} {
+		t.Run(to, func(t *testing.T) {
+			called := false
+			handler := Rewrite("^/home$", to)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				called = true
+				assert.Equal(t, "/", r.URL.Path)
+			}))
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, httptest.NewRequest("GET", "/home", http.NoBody))
+			assert.True(t, called, "status %d", rr.Code)
+		})
+	}
+}
+
 func TestRewrite_NoMatch(t *testing.T) {
 	handlerCalled := false
 	testHandler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {

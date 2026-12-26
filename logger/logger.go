@@ -4,6 +4,7 @@ package logger
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -374,8 +375,9 @@ func AnonymizeIP(ip string) string {
 // http.Flusher and http.Hijacker only when the writer beneath does.
 type customResponseWriter struct {
 	http.ResponseWriter
-	status int
-	size   int
+	status     int
+	headerSent bool // the client got the status, a later one is not sent
+	size       int
 }
 
 func newCustomResponseWriter(w http.ResponseWriter) *customResponseWriter {
@@ -385,17 +387,30 @@ func newCustomResponseWriter(w http.ResponseWriter) *customResponseWriter {
 	}
 }
 
-// WriteHeader implements http.ResponseWriter and saves status
+// WriteHeader implements http.ResponseWriter and saves the status the client gets
 func (c *customResponseWriter) WriteHeader(status int) {
-	c.status = status
-	c.ResponseWriter.WriteHeader(status)
+	c.ResponseWriter.WriteHeader(status)                                                       // first, net/http panics on an invalid status and sends nothing
+	if !c.headerSent && (status >= http.StatusOK || status == http.StatusSwitchingProtocols) { // other 1xx are not final
+		c.status, c.headerSent = status, true
+	}
 }
 
 // Write implements http.ResponseWriter and tracks number of bytes written
 func (c *customResponseWriter) Write(b []byte) (int, error) {
+	c.headerSent = true
 	size, err := c.ResponseWriter.Write(b)
 	c.size += size
 	return size, err
+}
+
+// FlushError is what http.ResponseController calls. Without it the controller would flush the writer beneath
+// through Unwrap, and the sent header would go unnoticed.
+func (c *customResponseWriter) FlushError() error {
+	err := http.NewResponseController(c.ResponseWriter).Flush()
+	if !errors.Is(err, http.ErrNotSupported) {
+		c.headerSent = true
+	}
+	return err
 }
 
 // Unwrap exposes the underlying writer to http.ResponseController
@@ -408,10 +423,7 @@ func (c *customResponseWriter) Unwrap() http.ResponseWriter {
 // rest.Timeout (offering neither) would be silently lost
 type flushWriter struct{ *customResponseWriter }
 
-func (w flushWriter) Flush() { w.ResponseWriter.(http.Flusher).Flush() }
-
-// FlushError lets http.ResponseController report a failed flush, which Flush has no way to return
-func (w flushWriter) FlushError() error { return http.NewResponseController(w.ResponseWriter).Flush() }
+func (w flushWriter) Flush() { _ = w.FlushError() }
 
 type hijackWriter struct{ *customResponseWriter }
 
@@ -421,12 +433,7 @@ func (w hijackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 type flushHijackWriter struct{ *customResponseWriter }
 
-func (w flushHijackWriter) Flush() { w.ResponseWriter.(http.Flusher).Flush() }
-
-// FlushError lets http.ResponseController report a failed flush, which Flush has no way to return
-func (w flushHijackWriter) FlushError() error {
-	return http.NewResponseController(w.ResponseWriter).Flush()
-}
+func (w flushHijackWriter) Flush() { _ = w.FlushError() }
 
 func (w flushHijackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return w.ResponseWriter.(http.Hijacker).Hijack()

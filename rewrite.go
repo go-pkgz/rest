@@ -107,7 +107,7 @@ func Rewrite(from, to string) func(http.Handler) http.Handler {
 
 			ru := reFrom.ReplaceAllString(r.URL.Path, to)
 			cru := path.Clean(ru)
-			if strings.HasSuffix(ru, "/") { // don't drop trailing slash
+			if strings.HasSuffix(ru, "/") && cru != "/" { // don't drop trailing slash
 				cru += "/"
 			}
 			u, e := url.Parse(cru)

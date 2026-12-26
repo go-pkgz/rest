@@ -561,6 +561,7 @@ Available methods:
 
 Maybe middleware allows changing the flow of the middleware stack execution depending on the return
 value of maybeFn(request). This is useful, for example, to skip a middleware handler if a request does not satisfy the maybeFn logic.
+The given middleware is called once, when the chain is built, so what it keeps, such as a counter, is shared by all requests.
 
 ### Reject middleware
 
