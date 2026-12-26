@@ -40,6 +40,17 @@ func TestTimeout(t *testing.T) {
 		assert.Equal(t, "body", rec.Body.String())
 	})
 
+	t.Run("empty write sets status 200", func(t *testing.T) {
+		handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write(nil)
+			w.WriteHeader(http.StatusTeapot)
+		})
+
+		rec := httptest.NewRecorder()
+		Timeout(time.Minute)(handler).ServeHTTP(rec, httptest.NewRequest("GET", "/", http.NoBody))
+		assert.Equal(t, http.StatusOK, rec.Code)
+	})
+
 	t.Run("context carries the deadline", func(t *testing.T) {
 		var hasDeadline bool
 		handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
