@@ -13,6 +13,8 @@ import (
 
 func TestBenchmark_Stats(t *testing.T) {
 	bench := NewBenchmarks()
+	now := time.Date(2018, time.January, 1, 0, 0, 0, 0, time.UTC)
+	bench.nowFn = func() time.Time { return now }
 	bench.update(time.Millisecond * 50)
 	bench.update(time.Millisecond * 150)
 	bench.update(time.Millisecond * 250)
@@ -41,10 +43,12 @@ func TestBenchmark_Stats(t *testing.T) {
 
 func TestBenchmark_Stats2s(t *testing.T) {
 	bench := NewBenchmarks()
+	now := time.Date(2018, time.January, 1, 0, 0, 0, 0, time.UTC)
+	bench.nowFn = func() time.Time { return now }
 	bench.update(time.Millisecond * 50)
 	bench.update(time.Millisecond * 150)
 	bench.update(time.Millisecond * 250)
-	time.Sleep(time.Second)
+	now = now.Add(time.Second)
 	bench.update(time.Millisecond * 100)
 
 	res := bench.Stats(time.Minute)
