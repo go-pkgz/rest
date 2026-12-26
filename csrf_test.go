@@ -3,6 +3,7 @@ package rest
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -144,32 +145,50 @@ func TestCSRF_TrustedOriginCaseInsensitive(t *testing.T) {
 	assert.NoError(t, err, "trusted origin should be lowercased when added")
 }
 
+func TestCSRF_TrustedOriginWithPort(t *testing.T) {
+	protection := NewCrossOriginProtection()
+	require.NoError(t, protection.AddTrustedOrigin("https://TRUSTED.COM:8443/"))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/data", http.NoBody)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	req.Header.Set("Origin", "https://trusted.com:8443")
+	assert.NoError(t, protection.Check(req))
+
+	req.Header.Set("Origin", "https://trusted.com")
+	assert.Error(t, protection.Check(req))
+}
+
 func TestCSRF_AddTrustedOriginValidation(t *testing.T) {
 	tests := []struct {
-		name      string
-		origin    string
-		wantError bool
+		name, origin, wantError string
 	}{
-		{name: "valid https", origin: "https://example.com", wantError: false},
-		{name: "valid http", origin: "http://example.com", wantError: false},
-		{name: "valid with port", origin: "https://example.com:8443", wantError: false},
-		{name: "missing scheme", origin: "example.com", wantError: true},
-		{name: "has path", origin: "https://example.com/path", wantError: true},
-		{name: "has query", origin: "https://example.com?foo=bar", wantError: true},
-		{name: "has fragment", origin: "https://example.com#section", wantError: true},
+		{name: "valid https", origin: "https://example.com"},
+		{name: "valid http", origin: "http://example.com"},
+		{name: "valid with port", origin: "https://example.com:8443"},
+		{name: "invalid escape", origin: "https://example.com/%zz",
+			wantError: `invalid origin: parse "https://example.com/%zz": invalid URL escape "%zz"`},
+		{name: "missing scheme", origin: "example.com", wantError: "origin must have scheme and host: example.com"},
+		{name: "has path", origin: "https://example.com/path", wantError: "origin must not have path: https://example.com/path"},
+		{name: "has query", origin: "https://example.com?foo=bar",
+			wantError: "origin must not have query or fragment: https://example.com?foo=bar"},
+		{name: "has fragment", origin: "https://example.com#section",
+			wantError: "origin must not have query or fragment: https://example.com#section"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := NewCrossOriginProtection()
 			err := p.AddTrustedOrigin(tt.origin)
-			if tt.wantError {
-				assert.Error(t, err)
+			if tt.wantError != "" {
+				assert.EqualError(t, err, tt.wantError)
 			} else {
 				assert.NoError(t, err)
 			}
 		})
 	}
+
+	var urlErr *url.Error
+	assert.ErrorAs(t, NewCrossOriginProtection().AddTrustedOrigin("https://example.com/%zz"), &urlErr)
 }
 
 func TestCSRF_BypassPattern(t *testing.T) {
