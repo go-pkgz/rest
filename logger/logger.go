@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-pkgz/rest/internal/logtext"
 	"github.com/go-pkgz/rest/internal/requestid"
 	"github.com/go-pkgz/rest/internal/urlmask"
 	"github.com/go-pkgz/rest/realip"
@@ -51,10 +52,8 @@ type logParts struct {
 	respSize   int
 	host       string
 	traceID    string
-
-	prefix string
-	user   string
-	body   string
+	user       string
+	body       string
 }
 
 type stdBackend struct{}
@@ -106,13 +105,7 @@ func (l *Middleware) Handler(next http.Handler) http.Handler {
 		defer func() {
 			t2 := time.Now()
 
-			rawurl := urlmask.String(r.URL)
-			if unescURL, err := url.QueryUnescape(rawurl); err == nil {
-				rawurl = unescURL
-			}
-			// unescaping can surface line breaks the encoded url hid, collapse them the same way
-			// the body is collapsed so an embedded break can't forge additional log records
-			rawurl = lineBreaks.Replace(rawurl)
+			rawurl := logtext.OneLine(urlmask.Decoded(r.URL))
 
 			remoteIP, err := realip.Get(r)
 			if err != nil {
@@ -132,7 +125,7 @@ func (l *Middleware) Handler(next http.Handler) http.Handler {
 				traceID = ww.Header().Get("X-Request-ID")
 			}
 			// the handler can put anything in its response header, keep it on one line like the url and body
-			traceID = lineBreaks.Replace(traceID)
+			traceID = logtext.OneLine(traceID)
 
 			server := r.URL.Hostname()
 			if server == "" {
@@ -142,14 +135,13 @@ func (l *Middleware) Handler(next http.Handler) http.Handler {
 			p := &logParts{
 				duration:   t2.Sub(t1),
 				rawURL:     rawurl,
-				method:     lineBreaks.Replace(r.Method),
-				host:       lineBreaks.Replace(server),
+				method:     logtext.OneLine(r.Method),
+				host:       logtext.OneLine(server),
 				traceID:    traceID,
 				remoteIP:   remoteIP,
 				statusCode: ww.status,
 				respSize:   ww.size,
-				prefix:     l.prefix,
-				user:       lineBreaks.Replace(user),
+				user:       logtext.OneLine(user),
 				body:       body,
 			}
 
@@ -191,7 +183,7 @@ func (l *Middleware) formatDefault(r *http.Request, p *logParts) string {
 	if l.subjFn != nil {
 		if subj, err := l.subjFn(r); err == nil {
 			_, _ = bld.WriteString(" - ")
-			_, _ = bld.WriteString(lineBreaks.Replace(subj))
+			_, _ = bld.WriteString(logtext.OneLine(subj))
 		}
 	}
 
@@ -233,28 +225,14 @@ func (l *Middleware) formatApacheCombined(r *http.Request, p *logParts) string {
 	bld.WriteString(strconv.Itoa(p.respSize))
 
 	bld.WriteString(` "`)
-	bld.WriteString(lineBreaks.Replace(urlmask.Text(r.Header.Get("Referer"))))
+	bld.WriteString(logtext.OneLine(urlmask.Text(r.Header.Get("Referer"))))
 	bld.WriteString(`" "`)
-	bld.WriteString(lineBreaks.Replace(r.Header.Get("User-Agent")))
+	bld.WriteString(logtext.OneLine(r.Header.Get("User-Agent")))
 	bld.WriteString(`"`)
 	return bld.String()
 }
 
 var reMultWhtsp = regexp.MustCompile(`[\s\p{Zs}]{2,}`)
-
-// lineBreaks maps every character that can start a new line to a space, so a body
-// can't forge extra log records. reMultWhtsp only collapses runs of two or more, so
-// a lone CR or a Unicode line separator would otherwise slip through. errLineBreaks in
-// httperrors.go is a copy of this set; keep the two in step.
-var lineBreaks = strings.NewReplacer(
-	"\n", " ", // LF
-	"\r", " ", // CR
-	"\v", " ", // vertical tab
-	"\f", " ", // form feed
-	"\u0085", " ", // NEL
-	"\u2028", " ", // line separator
-	"\u2029", " ", // paragraph separator
-)
 
 func (l *Middleware) getBody(r *http.Request) string {
 	if !l.logBody {
@@ -293,7 +271,7 @@ func (l *Middleware) getBody(r *http.Request) string {
 	// always collapse to a single line, regardless of the transform, so an
 	// embedded line break in the body can't forge additional log lines.
 	if body != "" {
-		body = lineBreaks.Replace(body)
+		body = logtext.OneLine(body)
 		body = reMultWhtsp.ReplaceAllString(body, " ")
 	}
 

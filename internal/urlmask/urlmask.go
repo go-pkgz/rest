@@ -19,6 +19,15 @@ func String(u *url.URL) string {
 	return masked.String()
 }
 
+// Decoded is String with the escapes decoded, "+" as a space too. If any escape is broken, it is the same as String.
+func Decoded(u *url.URL) string {
+	raw := String(u)
+	if decoded, err := url.QueryUnescape(raw); err == nil {
+		return decoded
+	}
+	return raw
+}
+
 // Text is String for a URL that is already text, such as a Referer header. It hides the values in a query inside
 // the fragment too and leaves everything outside the queries as it is.
 func Text(rawURL string) string {

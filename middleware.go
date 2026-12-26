@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/go-pkgz/rest/internal/logtext"
 	"github.com/go-pkgz/rest/internal/urlmask"
 	"github.com/go-pkgz/rest/logger"
 	"github.com/go-pkgz/rest/realip"
@@ -117,7 +118,7 @@ func Recoverer(l logger.Backend) func(http.Handler) http.Handler {
 					if rvr == http.ErrAbortHandler {
 						panic(rvr)
 					}
-					l.Logf("request panic for %s from %s, %v", errLineBreaks.Replace(urlmask.String(r.URL)), r.RemoteAddr, rvr)
+					l.Logf("request panic for %s from %s, %v", logtext.OneLine(urlmask.String(r.URL)), r.RemoteAddr, rvr)
 					l.Logf("%s", debug.Stack()) // an argument, as a stack can have "%" in it: yaml.v3 is "yaml%2ev3" there
 					if sw.started || (buffered && tw.hasStatus()) {
 						if r.MultipartForm != nil {

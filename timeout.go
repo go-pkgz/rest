@@ -2,6 +2,7 @@ package rest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -41,7 +42,7 @@ func Timeout(timeout time.Duration) func(http.Handler) http.Handler {
 
 			done := make(chan struct{})
 			panicChan := make(chan any, 1)
-			tw := &timeoutWriter{w: w, h: make(http.Header)}
+			tw := &timeoutWriter{h: make(http.Header)}
 
 			go func() {
 				defer func() {
@@ -60,11 +61,7 @@ func Timeout(timeout time.Duration) func(http.Handler) http.Handler {
 				tw.mu.Lock()
 				defer tw.mu.Unlock()
 				maps.Copy(w.Header(), tw.h)
-				code := http.StatusOK
-				if tw.wroteHeader {
-					code = tw.code
-				}
-				w.WriteHeader(code)
+				w.WriteHeader(cmp.Or(tw.code, http.StatusOK))
 				_, _ = w.Write(tw.wbuf.Bytes())
 			case <-ctx.Done():
 				tw.mu.Lock()
@@ -89,14 +86,12 @@ func Timeout(timeout time.Duration) func(http.Handler) http.Handler {
 // after mu are guarded by mu, which is also held by the middleware while it drains the
 // buffer, so it is safe against a handler goroutine that keeps writing after the timeout.
 type timeoutWriter struct {
-	w http.ResponseWriter
 	h http.Header
 
-	mu          sync.Mutex
-	wbuf        bytes.Buffer
-	code        int
-	wroteHeader bool
-	err         error // set once the response is timed out or canceled; returned by Write
+	mu   sync.Mutex
+	wbuf bytes.Buffer
+	code int   // zero means no status is buffered
+	err  error // set once the response is timed out or canceled; returned by Write
 }
 
 // Header implements http.ResponseWriter and returns the buffered header map.
@@ -111,9 +106,7 @@ func (tw *timeoutWriter) Write(p []byte) (int, error) {
 	if tw.err != nil {
 		return 0, tw.err
 	}
-	if !tw.wroteHeader {
-		tw.setHeaderLocked(http.StatusOK)
-	}
+	tw.setHeaderLocked(http.StatusOK)
 	return tw.wbuf.Write(p)
 }
 
@@ -131,7 +124,7 @@ func (tw *timeoutWriter) WriteHeader(code int) {
 func (tw *timeoutWriter) hasStatus() bool {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
-	return tw.wroteHeader
+	return tw.code != 0
 }
 
 // reset drops the buffered response and puts header in place of its headers, as http.Error would keep a
@@ -146,17 +139,16 @@ func (tw *timeoutWriter) reset(header http.Header) bool {
 	clear(tw.h)
 	maps.Copy(tw.h, header)
 	tw.wbuf.Reset()
-	tw.wroteHeader = false
+	tw.code = 0
 	return true
 }
 
 func (tw *timeoutWriter) setHeaderLocked(code int) {
-	if tw.err != nil || tw.wroteHeader {
+	if tw.err != nil || tw.code != 0 {
 		return
 	}
 	if code < 100 || code > 999 {
 		panic(fmt.Sprintf("invalid WriteHeader code %v", code))
 	}
-	tw.wroteHeader = true
 	tw.code = code
 }

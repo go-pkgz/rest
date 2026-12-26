@@ -453,6 +453,23 @@ func TestLoggerBodyWithPercent(t *testing.T) {
 	assert.NotContains(t, s, "MISSING")
 }
 
+func TestLoggerDecodedURL(t *testing.T) {
+	tbl := []struct {
+		name, in, want string
+	}{
+		{"masked value and line break", "/test?token=abc123&a=x%0Ay", "/test?a=x y&token=********"},
+		{"broken escape keeps the whole URL", "/test?z=100%&a=b%20c", "/test?z=100%&a=b%20c"},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			lb := &mockLgr{}
+			h := New(Log(lb)).Handler(http.NotFoundHandler())
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, tt.in, http.NoBody))
+			assert.Contains(t, lb.buf.String(), "GET - "+tt.want+" - ")
+		})
+	}
+}
+
 func TestLoggerURLCantForgeLogLine(t *testing.T) {
 	tests := []struct {
 		name string

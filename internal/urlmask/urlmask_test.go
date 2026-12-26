@@ -40,6 +40,22 @@ func TestString(t *testing.T) {
 	}
 }
 
+func TestDecoded(t *testing.T) {
+	tbl := []struct {
+		name, in, want string
+	}{
+		{"escapes decoded, value hidden", "/a%20b?token=abc123&q=x+y%0Az", "/a b?q=x y\nz&token=********"},
+		{"broken escape", "/a%20b?q=100%", "/a%20b?q=100%"},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			u, err := url.Parse(tt.in)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, Decoded(u))
+		})
+	}
+}
+
 func TestText(t *testing.T) {
 	tbl := []struct {
 		name, in, want string
