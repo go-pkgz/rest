@@ -652,6 +652,9 @@ All BasicAuth middlewares add IsAuthorized flag to the request context, retrieva
 The provided checkers compare with `subtle.ConstantTimeCompare`, and the hashed variants compute the hash for a wrong user name too,
 so a wrong user name takes as long to reject as a wrong password. With `BasicAuth`, the checker is yours and should do the same.
 
+The hashed variants compute a hash for every request with credentials, and each Argon2id hash takes 64 MiB of memory. Place
+[Throttle](#throttle-middleware) before them, inside `Timeout` if there is one, with a limit that fits the memory available for these checks.
+
 ### Benchmarks middleware
 
 Benchmarks middleware allows measuring the time of request handling, number of requests per second and report aggregated metrics. 
