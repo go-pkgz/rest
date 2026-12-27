@@ -22,7 +22,7 @@ import (
 // appended to any set outside Timeout; if the deadline fires first, the buffered output is
 // discarded, a 504 is sent, and any further writes by the still running handler return
 // http.ErrHandlerTimeout. If the parent request context is
-// canceled (rather than the deadline being exceeded) the handler is stopped without a
+// canceled (rather than the deadline being exceeded) Timeout stops waiting for the handler without a
 // 504, since the request is being abandoned, and its later writes return the context's
 // error (e.g. context.Canceled).
 //
