@@ -46,6 +46,9 @@ func TestDecoded(t *testing.T) {
 	}{
 		{"escapes decoded, value hidden", "/a%20b?token=abc123&q=x+y%0Az", "/a b?q=x y\nz&token=********"},
 		{"broken escape", "/a%20b?q=100%", "/a%20b?q=100%"},
+		{"plus in the path", "/users/alice+work%2Bx%3F?q=a+b%2Bc?d+e", "/users/alice+work+x??q=a b+c?d e"},
+		{"no query", "/a+b%20c", "/a+b c"},
+		{"empty query", "/a+b?", "/a+b?"},
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
