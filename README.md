@@ -339,9 +339,9 @@ only when the writer directly beneath it does, and `Flush` also when a writer fu
 can flush. Under `Timeout`, which offers neither, a handler is not left with a `Flush` that silently does
 nothing.
 
-One deviation is worth knowing about: sniffing means the status cannot be sent until the body arrives, so when
-a handler calls `WriteHeader` without setting `Content-Type`, headers it changes before the first `Write` still
-reach the client, where `net/http` would have ignored them.
+One deviation is worth knowing about: when a handler calls `WriteHeader` without setting `Content-Type`, the
+status waits for the first `Write`, `Flush` or `Hijack`, or for the handler to return, as the type is sniffed from
+the body. Headers changed before that still reach the client, where `net/http` would have ignored them.
 
 ### RealIP middleware
 
