@@ -3,6 +3,7 @@ package rest
 import (
 	"bufio"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -40,6 +41,7 @@ type gzipResponseWriter struct {
 
 	gzCts     []string
 	gz        *gzip.Writer
+	gzStarted bool // the compressor was written to or flushed, so its stream needs an end
 	status    int  // the first final status, 0 until WriteHeader or commit sets it
 	committed bool // the compression decision is made and the header is sent
 	hijacked  bool
@@ -84,6 +86,10 @@ func (w *gzipResponseWriter) Write(b []byte) (int, error) {
 		w.commit(ctype)
 	}
 	if w.gz != nil {
+		if len(b) == 0 && !w.gzStarted {
+			return w.ResponseWriter.Write(b) // the compressor would write the header of its stream
+		}
+		w.gzStarted = true
 		return w.gz.Write(b)
 	}
 	return w.ResponseWriter.Write(b)
@@ -155,6 +161,7 @@ func (w *gzipResponseWriter) flush() error {
 		w.commit(w.Header().Get("Content-Type"))
 	}
 	if w.gz != nil {
+		w.gzStarted = true
 		if err := w.gz.Flush(); err != nil {
 			return fmt.Errorf("flush gzip stream: %w", err)
 		}
@@ -168,20 +175,33 @@ func (w *gzipResponseWriter) hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if !ok {
 		return nil, nil, fmt.Errorf("http.Hijacker not supported")
 	}
+	if w.hijacked {
+		return nil, nil, http.ErrHijacked
+	}
+	if w.status != 0 && !w.committed {
+		// the status still waits for a body to sniff, what follows on the connection is not one
+		w.committed = true
+		w.ResponseWriter.WriteHeader(w.status)
+	}
 	// finish the stream first, whatever the handler already wrote has to reach the wire before the
 	// connection changes hands, and a failure there means truncated output rather than something to
-	// swallow behind a successful hijack
-	if w.gz != nil {
+	// swallow behind a successful hijack. Without a body there is nothing to finish, and the end of an
+	// empty stream would go ahead of what the handler sends
+	if w.gzStarted {
 		if err := w.gz.Close(); err != nil {
 			return nil, nil, fmt.Errorf("finish gzip stream before hijack: %w", err)
+		}
+		// the server's Hijack drops what its own buffer still holds
+		if err := http.NewResponseController(w.ResponseWriter).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return nil, nil, fmt.Errorf("flush gzip stream before hijack: %w", err)
 		}
 	}
 
 	conn, rw, err := h.Hijack()
 	if err != nil {
-		// the connection was not taken over, so the writer stays attached and closed: a handler that
-		// carries on writing now gets an error instead of appending raw bytes to a body already
-		// advertised as gzip, and the deferred close still returns the writer to the pool
+		// the connection was not taken over, so the writer stays attached. If its stream was started, it is
+		// closed: a handler that carries on writing now gets an error instead of appending raw bytes to a body
+		// already advertised as gzip. The deferred close still returns the writer to the pool
 		return nil, nil, err
 	}
 

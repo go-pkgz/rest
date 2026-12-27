@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1018,6 +1019,104 @@ func TestGzipSwitchingProtocolsWithoutContentType(t *testing.T) {
 	assert.NotContains(t, string(got), "Content-Encoding: gzip", "an upgraded connection must not be gzipped")
 }
 
+func TestGzipHijackOnServer(t *testing.T) {
+	// serve returns everything the client gets for a request to a handler that takes the connection over
+	serve := func(t *testing.T, method string, before func(w http.ResponseWriter)) string {
+		t.Helper()
+		var serverLog bytes.Buffer
+		done := make(chan struct{}) // closed after Gzip returns, the server doesn't wait for a hijacked connection
+		h := Gzip()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			before(w)
+			conn, buf, err := w.(http.Hijacker).Hijack()
+			if !assert.NoError(t, err) {
+				return
+			}
+			defer conn.Close()
+			_, err = buf.WriteString("raw-protocol-bytes")
+			assert.NoError(t, err)
+			assert.NoError(t, buf.Flush())
+		}))
+		ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer close(done)
+			h.ServeHTTP(w, r)
+		}))
+		ts.Config.ErrorLog = log.New(&serverLog, "", 0)
+		ts.Start()
+		defer ts.Close()
+
+		conn, err := net.Dial("tcp", strings.TrimPrefix(ts.URL, "http://"))
+		require.NoError(t, err)
+		defer conn.Close()
+		_, err = fmt.Fprint(conn, method+" / HTTP/1.1\r\nHost: example.com\r\nAccept-Encoding: gzip\r\n\r\n")
+		require.NoError(t, err)
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+		got, err := io.ReadAll(conn)
+		require.NoError(t, err)
+		<-done
+		assert.Empty(t, serverLog.String(), "a status is sent once and never after the hijack")
+		return string(got)
+	}
+
+	t.Run("status without a content type", func(t *testing.T) {
+		got := serve(t, http.MethodConnect, func(w http.ResponseWriter) { w.WriteHeader(http.StatusOK) })
+		assert.True(t, strings.HasPrefix(got, "HTTP/1.1 200 OK\r\n"), got)
+		assert.NotContains(t, got, "Content-Encoding")
+		assert.True(t, strings.HasSuffix(got, "\r\n\r\nraw-protocol-bytes"), got)
+	})
+
+	t.Run("status with a content type and no body", func(t *testing.T) {
+		got := serve(t, http.MethodConnect, func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusOK)
+		})
+		assert.True(t, strings.HasPrefix(got, "HTTP/1.1 200 OK\r\n"), got)
+		assert.True(t, strings.HasSuffix(got, "\r\n\r\nraw-protocol-bytes"), "nothing before the bytes of the handler: %q", got)
+	})
+
+	t.Run("empty write", func(t *testing.T) {
+		got := serve(t, http.MethodConnect, func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusOK)
+			n, err := w.Write(nil)
+			assert.NoError(t, err)
+			assert.Zero(t, n)
+		})
+		assert.True(t, strings.HasPrefix(got, "HTTP/1.1 200 OK\r\n"), got)
+		assert.True(t, strings.HasSuffix(got, "\r\n\r\nraw-protocol-bytes"), "nothing before the bytes of the handler: %q", got)
+	})
+
+	t.Run("no status", func(t *testing.T) {
+		assert.Equal(t, "raw-protocol-bytes", serve(t, http.MethodGet, func(http.ResponseWriter) {}))
+	})
+
+	body := strings.Repeat("compress me. ", 40)
+	for _, tt := range []struct {
+		name, body string
+		flush      bool
+	}{{"compressed", body, false}, {"compressed and flushed", body, true}, {"flushed without a body", "", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := serve(t, http.MethodGet, func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "text/plain")
+				_, err := io.WriteString(w, tt.body)
+				assert.NoError(t, err)
+				if tt.flush {
+					w.(http.Flusher).Flush()
+				}
+			})
+			resp, err := http.ReadResponse(bufio.NewReader(strings.NewReader(got)), nil)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			assert.Equal(t, "gzip", resp.Header.Get("Content-Encoding"))
+			gz, err := gzip.NewReader(resp.Body)
+			require.NoError(t, err)
+			gz.Multistream(false) // the raw bytes follow
+			unzipped, err := io.ReadAll(gz)
+			require.NoError(t, err, "the stream has its end")
+			assert.Equal(t, tt.body, string(unzipped))
+			assert.True(t, strings.HasSuffix(got, "raw-protocol-bytes"))
+		})
+	}
+}
+
 // hijackStub is a ResponseWriter whose Hijack and Write can be made to fail on demand
 type hijackStub struct {
 	http.ResponseWriter
@@ -1059,6 +1158,36 @@ func TestGzipHijackErrorPath(t *testing.T) {
 		assert.False(t, gw.hijacked)
 	})
 
+	t.Run("empty write reports the error of the writer beneath", func(t *testing.T) {
+		// http.ErrHijacked after a hijack, http.ErrHandlerTimeout under Timeout
+		errLost := errors.New("connection lost")
+		stub := &hijackStub{ResponseWriter: httptest.NewRecorder(), writeErr: errLost}
+		gw := &gzipResponseWriter{ResponseWriter: stub, gzCts: gzDefaultContentTypes}
+		_, err := gw.Write(nil)
+		require.ErrorIs(t, err, errLost, "nothing compressed yet")
+
+		_, err = gw.Write([]byte("compress me"))
+		require.ErrorIs(t, err, errLost)
+		stub.writeErr = nil
+		_, err = gw.Write(nil)
+		require.ErrorIs(t, err, errLost, "the stream is broken")
+	})
+
+	t.Run("failing flush of the stream is reported, not swallowed", func(t *testing.T) {
+		errLost := errors.New("connection lost")
+		gw := &gzipResponseWriter{ResponseWriter: struct {
+			brokenWriter
+			http.Hijacker
+		}{brokenWriter{ResponseWriter: httptest.NewRecorder(), flushErr: errLost}, &hijackStub{}}, gzCts: gzDefaultContentTypes}
+		gw.Header().Set("Content-Type", "text/plain")
+		_, err := gw.Write([]byte("compress me"))
+		require.NoError(t, err)
+
+		_, _, err = gw.hijack()
+		require.ErrorIs(t, err, errLost)
+		assert.False(t, gw.hijacked)
+	})
+
 	t.Run("failed hijack leaves the stream attached so writes error instead of corrupting", func(t *testing.T) {
 		nope := errors.New("already hijacked")
 		stub := &hijackStub{ResponseWriter: httptest.NewRecorder(), hijackErr: nope}
@@ -1097,5 +1226,8 @@ func TestGzipHijackErrorPath(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, gw.hijacked)
 		assert.Nil(t, gw.gz, "the writer goes back to the pool once the connection is taken over")
+
+		_, _, err = gw.hijack()
+		require.ErrorIs(t, err, http.ErrHijacked, "the connection can be taken over once")
 	})
 }
