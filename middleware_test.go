@@ -895,8 +895,11 @@ func TestMiddlewareOrder(t *testing.T) {
 		get := func(mws ...func(http.Handler) http.Handler) []string {
 			return serve(Wrap(vary, mws...), "GET", "Origin", "https://example.com", "Accept-Encoding", "gzip").Header().Values("Vary")
 		}
-		assert.Equal(t, []string{"Origin", "Accept-Encoding", "Cookie"}, get(CORS(), Gzip()))
-		assert.Equal(t, []string{"Cookie"}, get(CORS(), Gzip(), Timeout(time.Minute)))
+		all := []string{"Origin", "Accept-Encoding", "Cookie"}
+		assert.Equal(t, all, get(CORS(), Gzip()))
+		assert.Equal(t, all, get(CORS(), Gzip(), Timeout(time.Minute)))
+		assert.Equal(t, all, get(CORS(), Timeout(time.Minute), Gzip()))
+		assert.Equal(t, all, get(Timeout(time.Minute), CORS(), Gzip()))
 	})
 }
 

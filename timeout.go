@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 )
@@ -17,9 +18,10 @@ import (
 // deadline — regardless of whether the handler observes the context.
 //
 // The handler's output is buffered until it completes: on success the buffered response
-// (status, headers and body) is written through unchanged; if the deadline fires first,
-// the buffered output is discarded, a 504 is sent, and any further writes by the still
-// running handler return http.ErrHandlerTimeout. If the parent request context is
+// (status, headers and body) is written through unchanged, except that its Vary values are
+// appended to any set outside Timeout; if the deadline fires first, the buffered output is
+// discarded, a 504 is sent, and any further writes by the still running handler return
+// http.ErrHandlerTimeout. If the parent request context is
 // canceled (rather than the deadline being exceeded) the handler is stopped without a
 // 504, since the request is being abandoned, and its later writes return the context's
 // error (e.g. context.Canceled).
@@ -60,6 +62,10 @@ func Timeout(timeout time.Duration) func(http.Handler) http.Handler {
 			case <-done:
 				tw.mu.Lock()
 				defer tw.mu.Unlock()
+				if outside := w.Header().Values("Vary"); len(outside) > 0 {
+					// a cache has to know about all of them, those of CORS and Gzip outside Timeout too
+					tw.h["Vary"] = slices.Concat(outside, tw.h.Values("Vary"))
+				}
 				maps.Copy(w.Header(), tw.h)
 				w.WriteHeader(cmp.Or(tw.code, http.StatusOK))
 				_, _ = w.Write(tw.wbuf.Bytes())

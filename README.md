@@ -55,8 +55,8 @@ What the order decides:
 - `CleanPath`, `StripSlashes` and `Rewrite` change the path, so they go around the router; on a single route they run after it was matched.
   `StripSlashes` does not fit an `http.ServeMux` with a route like `/images/` and none for `/images`: the mux redirects `/images` back to
   `/images/` every time.
-- `Timeout` replaces a header set outside it if the handler sets the same one. So a handler inside it that sets `Vary` drops the values
-  of `CORS` and `Gzip` in the chain above.
+- `Timeout` replaces a header set outside it if the handler sets the same one. `Vary` is the exception: the values of `CORS` and `Gzip`
+  in the chain above stay, and those of the handler are added.
 - Handlers that stream or hijack the connection stay out of `Timeout`, which buffers the response.
 
 ### AppInfo middleware
@@ -378,7 +378,7 @@ A peer whose address is not an IP, such as nginx in front of a Unix-socket liste
 
 ### Timeout middleware
 
-Timeout bounds a request to the given duration and responds with `StatusGatewayTimeout` (504) at the deadline if the handler has not finished — even for a handler that does not observe the context. The handler runs with a context deadline and its output is buffered; on success the buffered response is written through unchanged, and if the deadline fires first the buffered output is discarded, a 504 is sent, and further writes by the still-running handler return `http.ErrHandlerTimeout`. Because the response is buffered, `http.Flusher` and `http.Hijacker` are not available under `Timeout` (as with `net/http.TimeoutHandler`), so it is not suitable for streaming or connection-hijacking handlers. A non-positive duration disables the middleware (the handler is called directly).
+Timeout bounds a request to the given duration and responds with `StatusGatewayTimeout` (504) at the deadline if the handler has not finished — even for a handler that does not observe the context. The handler runs with a context deadline and its output is buffered. On success the buffered response is written through unchanged, except that its `Vary` values are appended to any set outside `Timeout`. If the deadline fires first, the buffered output is discarded, a 504 is sent, and further writes by the still-running handler return `http.ErrHandlerTimeout`. Because the response is buffered, `http.Flusher` and `http.Hijacker` are not available under `Timeout` (as with `net/http.TimeoutHandler`), so it is not suitable for streaming or connection-hijacking handlers. A non-positive duration disables the middleware (the handler is called directly).
 
 ```go
 handler := rest.Wrap(router, rest.Timeout(5*time.Second))
@@ -419,7 +419,7 @@ Features:
 - Origin validation with case-insensitive matching
 - Credentials support (reflects the request origin instead of `*`)
 - Configurable cache duration for preflight results
-- Cache-correct `Vary` headers (`Vary: Origin` on every response, including one without `Origin` or for a disallowed origin, plus `Access-Control-Request-Method` and `Access-Control-Request-Headers` on preflight). They are added to the response headers, so a handler that replaces `Vary` with `Header().Set` drops them, and so does a `Timeout` placed inside `CORS` when the handlers behind it set `Vary`, as `Gzip` does
+- Cache-correct `Vary` headers (`Vary: Origin` on every response, including one without `Origin` or for a disallowed origin, plus `Access-Control-Request-Method` and `Access-Control-Request-Headers` on preflight). They are added to the response headers, so a handler that replaces `Vary` with `Header().Set` drops them, unless it is behind a `Timeout` placed inside `CORS`
 
 Available options:
 - `CorsAllowedOrigins(origins...)` - allowed origins (default: `*`), can't include `*` with credentials enabled
