@@ -458,7 +458,7 @@ func TestLoggerDecodedURL(t *testing.T) {
 		name, in, want string
 	}{
 		{"masked value and line break", "/test?token=abc123&a=x%0Ay", "/test?a=x y&token=********"},
-		{"broken escape keeps the whole URL", "/test?z=100%&a=b%20c", "/test?z=100%&a=b%20c"},
+		{"broken escape stays, the others are decoded", "/test?z=100%&a=b%20c", "/test?z=100%&a=b c"},
 		{"plus is a space only in the query", "/users/alice+work?q=a+b", "/users/alice+work?q=a b"},
 	}
 	for _, tt := range tbl {

@@ -45,7 +45,11 @@ func TestDecoded(t *testing.T) {
 		name, in, want string
 	}{
 		{"escapes decoded, value hidden", "/a%20b?token=abc123&q=x+y%0Az", "/a b?q=x y\nz&token=********"},
-		{"broken escape", "/a%20b?q=100%", "/a%20b?q=100%"},
+		{"broken escape", "/a%20b?q=100%", "/a b?q=100%"},
+		{"broken escape in another value", "/test?a=b%2Ec+d&z=%2&e=%zz%2E", "/test?a=b.c d&z=%2&e=%zz."},
+		{"escapes on both sides of a broken one", "/test?a=b%2Ec%%2ed%4", "/test?a=b.c%.d%4"},
+		{"decoded once", "/a%2540b?q=c%252Ed&z=%", "/a%40b?q=c%2Ed&z=%"},
+		{"value hidden, broken escape", "/test?token=abc123&q=x%2Ey&z=%", "/test?q=x.y&token=********"},
 		{"plus in the path", "/users/alice+work%2Bx%3F?q=a+b%2Bc?d+e", "/users/alice+work+x??q=a b+c?d e"},
 		{"no query", "/a+b%20c", "/a+b c"},
 		{"empty query", "/a+b?", "/a+b?"},
