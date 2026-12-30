@@ -694,6 +694,32 @@ func TestLoggerApacheCombinedReferer(t *testing.T) {
 	}
 }
 
+func TestLoggerApacheCombinedQuotes(t *testing.T) {
+	tbl := []struct {
+		name, method, url, referer, agent, want string
+	}{
+		{"quote in the url", "GET", "/search?q=12%22", "", "agent", `"GET /search?q=12\" HTTP/1.1" 200 0 "" "agent"`},
+		{"quote and broken escape in the url", "GET", "/search?q=12%22&discount=10%", "", "agent",
+			`"GET /search?q=12\"&discount=10% HTTP/1.1" 200 0 "" "agent"`},
+		{"backslash before a quote in the url", "GET", "/a%5C%22", "", "agent", `"GET /a\\\" HTTP/1.1" 200 0 "" "agent"`},
+		{"method", `G"\T`, "/a", "", "agent", `"G\"\\T /a HTTP/1.1" 200 0 "" "agent"`},
+		{"referer and agent", "GET", "/a", `https://example.com/"\`, `a"b\`,
+			`"GET /a HTTP/1.1" 200 0 "https://example.com/\"\\" "a\"b\\"`},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			lb := &mockLgr{}
+			handler := New(Log(lb), ApacheCombined).Handler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			req := httptest.NewRequest("GET", tt.url, http.NoBody)
+			req.Method = tt.method
+			req.Header.Set("Referer", tt.referer)
+			req.Header.Set("User-Agent", tt.agent)
+			handler.ServeHTTP(httptest.NewRecorder(), req)
+			assert.True(t, strings.HasSuffix(lb.buf.String(), "] "+tt.want), lb.buf.String())
+		})
+	}
+}
+
 func TestAnonymizeIP(t *testing.T) {
 	tbl := []struct {
 		inp, out string
